@@ -196,6 +196,13 @@ function findTextInResponse(json) {
   return texts.join(' ').replace(/\s+/g, ' ').trim().slice(0, 220);
 }
 
+// 응답의 모양만 짧게 보여 줍니다. (긴 글자는 길이만 표시해서 그림 데이터가 화면을 채우지 않아요.)
+function describeShape(json) {
+  try {
+    return JSON.stringify(json, (k, v) => (typeof v === 'string' && v.length > 40 ? `<${v.length}자>` : v)).slice(0, 300);
+  } catch { return ''; }
+}
+
 // 설정 화면의 "키 테스트": 모델 목록을 불러와 보며 키가 유효한지 확인합니다. (그림은 만들지 않아서 비용이 거의 없어요.)
 async function testGeminiKey(key) {
   if (!key) return { ok: false, message: '키를 먼저 입력해 주세요.' };
@@ -266,7 +273,10 @@ async function generateIllustration({ prompt, refs = [], signal }) {
       }
       if (!result.ok) throw errorFromResponse(result.status, result.text);
       const image = findImageInResponse(result.json);
-      if (!image) throw new GeminiError('blocked', '그림 없음', findTextInResponse(result.json));
+      if (!image) {
+        // 모델이 한 말이 있으면 그걸, 없으면 응답 구조를 보여 줘서 원인을 찾을 수 있게 합니다.
+        throw new GeminiError('blocked', '그림 없음', findTextInResponse(result.json) || `응답 구조 ${describeShape(result.json)}`);
+      }
       return await shrinkPhoto(base64ToBlob(image.data, image.mime), 1024);
     } catch (err) {
       lastError = err;
