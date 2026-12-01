@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>우리 아기 동화책</title>
+  <meta name="description" content="아기 사진과 이름으로 세상에 하나뿐인 동화책을 만들어요.">
+  <meta name="theme-color" content="#FFF8F3">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%93%96%3C/text%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Gowun+Dodum&family=Jua&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <!-- 화면은 모두 이 <main> 안에 app.js 가 그려 넣어요. -->
+  <main id="app" aria-live="polite"></main>
+
+  <!-- 삭제 확인 창 -->
+  <dialog id="confirm-dialog">
+    <form method="dialog">
+      <p id="confirm-title"></p>
+      <p id="confirm-body" class="muted"></p>
+      <div class="dialog-actions">
+        <button class="btn btn-text" value="cancel">취소</button>
+        <button class="btn btn-danger" value="ok">삭제</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 잠깐 떴다 사라지는 안내 문구 -->
+  <div id="toast" role="status"></div>
+
+  <script src="js/stories.js"></script>
+  <script src="js/db.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

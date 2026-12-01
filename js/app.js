@@ -1,0 +1,376 @@
+/*
+ * app.js — 화면 3개(목록 / 만들기 / 읽기)를 그리고 서로 이동시킵니다.
+ *
+ * 주소(#...)가 바뀔 때마다 알맞은 화면을 그려요.
+ *   #/          → 책 목록
+ *   #/new       → 새 동화책 만들기
+ *   #/book/3    → 3번 책 읽기
+ */
+
+const app = document.getElementById('app');
+const REDUCED_MOTION = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// 화면을 바꿀 때 정리해야 하는 것들 (사진 주소, 키보드 이벤트)
+let objectUrls = [];
+let cleanupFns = [];
+
+/* ---------- 작은 도우미 함수들 ---------- */
+
+// HTML 요소를 만드는 도우미. 글자는 textContent 로 넣어서
+// 아기 이름에 이상한 문자가 들어가도 안전해요.
+// 사용법: el('button', { class: 'btn', onclick: fn }, '글자', 다른요소)
+function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(attrs)) {
+    if (value === null || value === undefined || value === false) continue;
+    if (key === 'class') node.className = value;
+    else if (key === 'style') node.style.cssText = value;
+    else if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
+    else node.setAttribute(key, value === true ? '' : value);
+  }
+  for (const child of children.flat()) {
+    if (child === null || child === undefined || child === false) continue;
+    node.append(child.nodeType ? child : document.createTextNode(child));
+  }
+  return node;
+}
+
+// Blob(사진 파일)을 화면에 보여줄 수 있는 주소로 바꿉니다. 화면을 떠날 때 자동으로 정리돼요.
+function photoUrl(blob) {
+  const url = URL.createObjectURL(blob);
+  objectUrls.push(url);
+  return url;
+}
+
+// 주제 색을 CSS 변수로 설정할 때 쓰는 style 문자열
+function themeStyle(theme) {
+  return `--accent:${theme.accent};--container:${theme.container};--on:${theme.on};`;
+}
+
+function toast(message) {
+  const node = document.getElementById('toast');
+  node.textContent = message;
+  node.classList.add('show');
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => node.classList.remove('show'), 2600);
+}
+
+// 삭제 확인 창을 띄우고, 사용자가 '삭제'를 누르면 true 를 돌려줍니다.
+function confirmDelete(title) {
+  const dialog = document.getElementById('confirm-dialog');
+  document.getElementById('confirm-title').textContent = '이 동화책을 삭제할까요?';
+  document.getElementById('confirm-body').textContent = title;
+  return new Promise((resolve) => {
+    dialog.addEventListener('close', () => resolve(dialog.returnValue === 'ok'), { once: true });
+    dialog.returnValue = 'cancel';
+    dialog.showModal();
+  });
+}
+
+function formatDate(ms) {
+  const d = new Date(ms);
+  return `${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일`;
+}
+
+// 사진을 가로세로 최대 1280px 의 JPEG 로 줄입니다. (저장 공간 절약)
+async function shrinkPhoto(file, maxSize = 1280) {
+  const bitmap = await createImageBitmap(file); // 휴대폰 사진의 회전 정보도 자동으로 반영돼요.
+  const scale = Math.min(1, maxSize / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(bitmap.width * scale);
+  canvas.height = Math.round(bitmap.height * scale);
+  canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('변환 실패'))), 'image/jpeg', 0.85);
+  });
+}
+
+/* ---------- 화면 1: 책 목록 ---------- */
+
+async function renderLibrary() {
+  const books = await listBooks();
+
+  const header = el('header', { class: 'topbar' },
+    el('h1', {}, '우리 아기 동화책'),
+    books.length > 0 && el('a', { class: 'btn btn-primary', href: '#/new' }, '＋ 새 동화책'),
+  );
+
+  let body;
+  if (books.length === 0) {
+    body = el('section', { class: 'empty' },
+      el('div', { class: 'big', 'aria-hidden': 'true' }, '📖'),
+      el('h2', {}, '아직 만든 동화책이 없어요'),
+      el('p', {}, '아기 사진과 이름으로\n세상에 하나뿐인 동화책을 만들어 보세요.'),
+      el('a', { class: 'btn btn-primary', href: '#/new' }, '새 동화책 만들기'),
+    );
+  } else {
+    body = el('ul', { class: 'shelf' }, books.map((book) => {
+      const theme = getTheme(book.themeId);
+      const cover = book.photo
+        ? el('img', { src: photoUrl(book.photo), alt: '' })
+        : el('span', { 'aria-hidden': 'true' }, theme.emoji);
+      return el('li', { class: 'book', style: themeStyle(theme) },
+        el('a', { class: 'book-link', href: `#/book/${book.id}` },
+          el('div', { class: 'book-cover' }, cover),
+          el('div', { class: 'book-title' }, book.title),
+          el('div', { class: 'book-date' }, formatDate(book.createdAt)),
+        ),
+        el('button', {
+          class: 'book-delete', 'aria-label': `${book.title} 삭제`, title: '삭제',
+          onclick: async () => {
+            if (await confirmDelete(book.title)) {
+              await deleteBook(book.id);
+              renderRoute();
+            }
+          },
+        }, '🗑'),
+      );
+    }));
+  }
+
+  app.replaceChildren(el('div', { class: 'screen' }, header, body));
+}
+
+/* ---------- 화면 2: 새 동화책 만들기 ---------- */
+
+function renderCreate() {
+  let photoBlob = null;      // 줄여 놓은 사진 (없으면 null)
+  let selectedTheme = THEMES[0].id;
+
+  const nameInput = el('input', { type: 'text', id: 'baby-name', placeholder: '예) 지우', maxlength: '20', autocomplete: 'off', required: true });
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const birthdayInput = el('input', { type: 'date', id: 'birthday', max: todayStr, required: true });
+  const errorText = el('p', { class: 'error', role: 'alert' });
+  const submitBtn = el('button', { class: 'btn btn-primary', type: 'submit', style: 'min-height:54px;font-size:1.1rem' }, '동화책 만들기');
+
+  // 사진 미리보기와 선택 버튼
+  const preview = el('div', { class: 'photo-preview', 'aria-hidden': 'true' }, '👶');
+  const fileInput = el('input', { type: 'file', accept: 'image/*', class: 'sr-only', id: 'photo-input' });
+  const pickBtn = el('label', { class: 'btn btn-outline', for: 'photo-input', tabindex: '0' }, '사진 선택');
+  pickBtn.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInput.click(); } });
+  const removeBtn = el('button', { class: 'btn btn-text', type: 'button', hidden: true, onclick: () => setPhoto(null) }, '사진 빼기');
+
+  function setPhoto(blob) {
+    photoBlob = blob;
+    if (blob) {
+      preview.replaceChildren(el('img', { src: photoUrl(blob), alt: '' }));
+      preview.classList.add('has-photo');
+      pickBtn.textContent = '사진 바꾸기';
+    } else {
+      preview.replaceChildren('👶');
+      preview.classList.remove('has-photo');
+      pickBtn.textContent = '사진 선택';
+      fileInput.value = '';
+    }
+    removeBtn.hidden = !blob;
+  }
+
+  fileInput.addEventListener('change', async () => {
+    const file = fileInput.files[0];
+    if (!file) return;
+    errorText.textContent = '';
+    try {
+      setPhoto(await shrinkPhoto(file));
+    } catch {
+      errorText.textContent = '사진을 가져오지 못했어요. 다른 사진으로 다시 시도해 주세요.';
+    }
+  });
+
+  // 주제 선택 카드 (라디오 버튼)
+  const themeCards = THEMES.map((theme, index) =>
+    el('label', { class: 'theme-opt', style: `--a:${theme.accent};--c:${theme.container};` },
+      el('input', {
+        type: 'radio', name: 'theme', value: theme.id, checked: index === 0,
+        onchange: () => { selectedTheme = theme.id; },
+      }),
+      el('div', { class: 'theme-card' },
+        el('div', { class: 'emoji', 'aria-hidden': 'true' }, theme.emoji),
+        el('div', {}, el('b', {}, theme.label), el('span', { class: 'd' }, theme.desc)),
+      ),
+    ));
+
+  const form = el('form', { class: 'form', novalidate: true },
+    el('div', { class: 'field' }, el('label', { for: 'baby-name' }, '아기 이름'), nameInput),
+    el('div', { class: 'field' }, el('label', { for: 'birthday' }, '생일'), birthdayInput),
+    el('div', { class: 'field' },
+      el('span', { class: 'label' }, '아기 사진 (선택)'),
+      el('div', { class: 'photo-pick' }, preview,
+        el('div', { class: 'photo-side' }, fileInput, pickBtn, removeBtn,
+          el('p', { class: 'hint' }, '선택한 사진이 표지와 매 페이지의 장면 속에 나와요. 사진은 이 기기 안에만 저장돼요.'))),
+    ),
+    el('fieldset', {}, el('legend', {}, '이야기 주제'), el('div', { class: 'themes' }, themeCards)),
+    errorText,
+    submitBtn,
+  );
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const name = nameInput.value.trim();
+    if (!name) { errorText.textContent = '아기 이름을 입력해 주세요.'; nameInput.focus(); return; }
+    if (!birthdayInput.value) { errorText.textContent = '생일을 선택해 주세요.'; birthdayInput.focus(); return; }
+
+    submitBtn.disabled = true;
+    submitBtn.textContent = '만드는 중…';
+    try {
+      const ageText = makeAgeText(birthdayInput.value);
+      const story = buildStory(name, ageText, selectedTheme);
+      const id = await addBook({
+        title: story.title, babyName: name, themeId: selectedTheme, ageText,
+        createdAt: Date.now(), photo: photoBlob, pages: story.pages,
+      });
+      location.hash = `#/book/${id}`;
+      toast('동화책이 만들어졌어요!');
+    } catch {
+      errorText.textContent = '저장하지 못했어요. 브라우저의 저장 공간 설정을 확인해 주세요.';
+      submitBtn.disabled = false;
+      submitBtn.textContent = '동화책 만들기';
+    }
+  });
+
+  app.replaceChildren(el('div', { class: 'screen' },
+    el('header', { class: 'topbar' },
+      el('a', { class: 'icon-btn', href: '#/', 'aria-label': '뒤로' }, '←'),
+      el('h2', {}, '새 동화책 만들기'),
+      el('span', { style: 'width:46px' }),
+    ),
+    form,
+  ));
+  nameInput.focus();
+}
+
+/* ---------- 화면 3: 읽기 ---------- */
+
+// 책 전체를 글로 만들어 공유할 때 쓰는 문장
+function bookToText(book) {
+  return [book.title, '', ...book.pages.map((p) => p.text), '', '— 우리 아기 동화책'].join('\n');
+}
+
+// 공유: 되는 기기에서는 공유 창(사진 포함), 안 되면 글을 복사합니다.
+async function shareBook(book) {
+  const text = bookToText(book);
+  try {
+    if (navigator.share) {
+      const data = { title: book.title, text };
+      if (book.photo) {
+        const file = new File([book.photo], 'cover.jpg', { type: 'image/jpeg' });
+        if (navigator.canShare && navigator.canShare({ files: [file] })) data.files = [file];
+      }
+      await navigator.share(data);
+      return;
+    }
+    await navigator.clipboard.writeText(text);
+    toast('동화 글을 복사했어요. 원하는 곳에 붙여 넣어 보세요.');
+  } catch (err) {
+    if (err && err.name === 'AbortError') return; // 사용자가 공유 창을 그냥 닫은 경우
+    toast('공유하지 못했어요. 다시 시도해 주세요.');
+  }
+}
+
+async function renderReader(id) {
+  const book = await getBook(id);
+  if (!book) { location.hash = '#/'; return; }
+  const theme = getTheme(book.themeId);
+  const url = book.photo ? photoUrl(book.photo) : null;
+
+  // 사진 액자 (사진이 없으면 주제 색 바탕에 이모지)
+  const makeFrame = (extraClass = '') => el('div', { class: `frame ${extraClass}` },
+    el('div', { class: 'inner' }, url ? el('img', { src: url, alt: `${book.babyName}의 사진` }) : el('span', { 'aria-hidden': 'true' }, theme.emoji)));
+
+  // 표지 + 본문 10쪽
+  const spreads = [
+    el('section', { class: 'spread', 'aria-label': '표지' },
+      el('div', { class: 'page' },
+        makeFrame('cover-frame'),
+        el('h2', { class: 'cover-title' }, book.title),
+        el('p', { class: 'cover-sub' }, `${book.babyName} · ${book.ageText}`))),
+    ...book.pages.map((page, i) => el('section', { class: 'spread', 'aria-label': `${i + 1}쪽` },
+      el('div', { class: 'page' },
+        el('span', { class: 'chip' }, page.scene),
+        makeFrame(),
+        el('p', { class: 'story' }, page.text)))),
+  ];
+  const total = spreads.length;
+
+  const track = el('div', { class: 'track', tabindex: '0', role: 'group', 'aria-label': '동화책 페이지' }, spreads);
+  const counter = el('span', { class: 'page-count' });
+  const prevBtn = el('button', { class: 'btn btn-outline', onclick: () => goTo(current() - 1) }, '← 이전');
+  const nextBtn = el('button', { class: 'btn btn-primary', onclick: () => goTo(current() + 1) }, '다음 →');
+
+  // 지금 보고 있는 페이지 번호 (0 = 표지). 화면이 아직 안 그려졌으면 0 으로 봅니다.
+  const current = () => (track.clientWidth ? Math.round(track.scrollLeft / track.clientWidth) : 0);
+  function goTo(index) {
+    const target = Math.max(0, Math.min(total - 1, index));
+    track.scrollTo({ left: target * track.clientWidth, behavior: REDUCED_MOTION ? 'auto' : 'smooth' });
+  }
+  function updateNav() {
+    const i = current();
+    counter.textContent = i === 0 ? '표지' : `${i} / ${total - 1} 쪽`;
+    prevBtn.disabled = i <= 0;
+    nextBtn.disabled = i >= total - 1;
+  }
+  let ticking = false;
+  track.addEventListener('scroll', () => {
+    if (ticking) return;
+    ticking = true;
+    requestAnimationFrame(() => { ticking = false; updateNav(); });
+  });
+
+  // 키보드 좌우 화살표로도 넘길 수 있어요.
+  const onKey = (e) => {
+    if (e.target.closest && e.target.closest('input, textarea')) return;
+    if (e.key === 'ArrowRight') goTo(current() + 1);
+    if (e.key === 'ArrowLeft') goTo(current() - 1);
+  };
+  document.addEventListener('keydown', onKey);
+  cleanupFns.push(() => document.removeEventListener('keydown', onKey));
+
+  // 창 크기가 바뀌어도 보고 있던 페이지를 유지합니다.
+  let lastIndex = 0;
+  track.addEventListener('scroll', () => { lastIndex = current(); });
+  const onResize = () => { track.scrollTo({ left: lastIndex * track.clientWidth, behavior: 'auto' }); };
+  window.addEventListener('resize', onResize);
+  cleanupFns.push(() => window.removeEventListener('resize', onResize));
+
+  const reader = el('div', { class: 'reader', style: themeStyle(theme) },
+    el('header', { class: 'topbar' },
+      el('a', { class: 'icon-btn', href: '#/', 'aria-label': '뒤로' }, '←'),
+      el('h2', {}, book.title),
+      el('button', { class: 'icon-btn', 'aria-label': '공유하기', title: '공유하기', onclick: () => shareBook(book) }, '⤴'),
+    ),
+    track,
+    el('nav', { class: 'reader-nav', 'aria-label': '페이지 넘기기' }, prevBtn, counter, nextBtn),
+  );
+  app.replaceChildren(reader);
+  updateNav();
+  track.focus({ preventScroll: true });
+}
+
+/* ---------- 주소에 따라 화면 고르기 ---------- */
+
+async function renderRoute() {
+  // 이전 화면에서 쓰던 것들을 정리합니다.
+  objectUrls.forEach((u) => URL.revokeObjectURL(u));
+  objectUrls = [];
+  cleanupFns.forEach((fn) => fn());
+  cleanupFns = [];
+  window.scrollTo(0, 0);
+
+  const hash = location.hash || '#/';
+  try {
+    const bookMatch = hash.match(/^#\/book\/(\d+)$/);
+    if (bookMatch) await renderReader(Number(bookMatch[1]));
+    else if (hash === '#/new') renderCreate();
+    else await renderLibrary();
+  } catch (err) {
+    console.error(err);
+    app.replaceChildren(el('div', { class: 'screen' }, el('section', { class: 'empty' },
+      el('div', { class: 'big', 'aria-hidden': 'true' }, '😢'),
+      el('h2', {}, '책장을 열지 못했어요'),
+      el('p', {}, '브라우저의 저장 공간(IndexedDB)을 사용할 수 없어요.\n시크릿 모드라면 일반 창에서 열어 주세요.'),
+    )));
+  }
+}
+
+window.addEventListener('hashchange', renderRoute);
+renderRoute();
