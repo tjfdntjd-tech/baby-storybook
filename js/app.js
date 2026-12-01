@@ -67,23 +67,48 @@ function confirmDelete(title) {
   });
 }
 
+// Gemini 설정 창을 엽니다. 창이 닫히면(저장/취소/지우기 무엇이든) onDone 을 호출해요.
+function openSettings(onDone) {
+  const dialog = document.getElementById('settings-dialog');
+  const keyInput = document.getElementById('gemini-key');
+  const modelInput = document.getElementById('gemini-model');
+  keyInput.value = getGeminiKey();
+  modelInput.value = getGeminiModel();
+  dialog.addEventListener('close', () => {
+    if (dialog.returnValue === 'save') {
+      setGeminiKey(keyInput.value.trim());
+      setGeminiModel(modelInput.value.trim());
+      toast('저장했어요.');
+    } else if (dialog.returnValue === 'clear') {
+      setGeminiKey('');
+      toast('API 키를 지웠어요.');
+    }
+    keyInput.value = ''; // 키가 화면에 남아 있지 않게 비웁니다.
+    if (onDone) onDone();
+  }, { once: true });
+  dialog.returnValue = 'cancel';
+  dialog.showModal();
+}
+
+// 이미 만든 책에 그림을 넣기 전에 옵션을 묻습니다. → { usePhoto } 또는 취소하면 null
+function askIllustOptions(hasPhoto) {
+  const dialog = document.getElementById('illust-dialog');
+  const check = document.getElementById('illust-usephoto');
+  check.checked = false;
+  document.getElementById('illust-photo-label').hidden = !hasPhoto;
+  document.getElementById('illust-photo-note').hidden = !hasPhoto;
+  return new Promise((resolve) => {
+    dialog.addEventListener('close', () => {
+      resolve(dialog.returnValue === 'start' ? { usePhoto: check.checked } : null);
+    }, { once: true });
+    dialog.returnValue = 'cancel';
+    dialog.showModal();
+  });
+}
+
 function formatDate(ms) {
   const d = new Date(ms);
   return `${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일`;
-}
-
-// 사진을 가로세로 최대 1280px 의 JPEG 로 줄입니다. (저장 공간 절약)
-async function shrinkPhoto(file, maxSize = 1280) {
-  const bitmap = await createImageBitmap(file); // 휴대폰 사진의 회전 정보도 자동으로 반영돼요.
-  const scale = Math.min(1, maxSize / Math.max(bitmap.width, bitmap.height));
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.round(bitmap.width * scale);
-  canvas.height = Math.round(bitmap.height * scale);
-  canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  bitmap.close();
-  return new Promise((resolve, reject) => {
-    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('변환 실패'))), 'image/jpeg', 0.85);
-  });
 }
 
 /* ---------- 화면 1: 책 목록 ---------- */
@@ -94,6 +119,7 @@ async function renderLibrary() {
   const header = el('header', { class: 'topbar' },
     el('h1', {}, '우리 아기 동화책'),
     books.length > 0 && el('a', { class: 'btn btn-primary', href: '#/new' }, '＋ 새 동화책'),
+    el('button', { class: 'icon-btn', 'aria-label': 'Gemini 그림 설정', title: '그림 설정', onclick: () => openSettings() }, '⚙'),
   );
 
   let body;
@@ -107,8 +133,9 @@ async function renderLibrary() {
   } else {
     body = el('ul', { class: 'shelf' }, books.map((book) => {
       const theme = getTheme(book.themeId);
-      const cover = book.photo
-        ? el('img', { src: photoUrl(book.photo), alt: '' })
+      const coverBlob = (book.images && book.images[0]) || book.photo; // 삽화가 있으면 삽화를 표지로
+      const cover = coverBlob
+        ? el('img', { src: photoUrl(coverBlob), alt: '' })
         : el('span', { 'aria-hidden': 'true' }, theme.emoji);
       return el('li', { class: 'book', style: themeStyle(theme) },
         el('a', { class: 'book-link', href: `#/book/${book.id}` },
@@ -153,6 +180,7 @@ function renderCreate() {
 
   function setPhoto(blob) {
     photoBlob = blob;
+    syncAi();
     if (blob) {
       preview.replaceChildren(el('img', { src: photoUrl(blob), alt: '' }));
       preview.classList.add('has-photo');
@@ -177,6 +205,21 @@ function renderCreate() {
     }
   });
 
+  // AI 그림 옵션 (API 키가 있을 때만 켤 수 있어요)
+  const aiCheck = el('input', { type: 'checkbox', id: 'ai-on', onchange: () => syncAi() });
+  const aiPhoto = el('input', { type: 'checkbox', id: 'ai-photo' });
+  const aiPhotoLabel = el('label', { class: 'check' }, aiPhoto, '아기 사진을 참고해서 그리기');
+  const aiNote = el('p', { class: 'hint' }, '참고하면 아기 사진이 Google로 전송돼요. 무료 요금제에서는 입력 내용이 서비스 개선에 쓰일 수 있으니 Google 약관을 확인해 주세요.');
+  const keyLine = el('p', { class: 'hint' });
+  const keyBtn = el('button', { class: 'link-btn', type: 'button', onclick: () => openSettings(syncAi) }, 'API 키 설정');
+  function syncAi() {
+    const hasKey = !!getGeminiKey();
+    aiCheck.disabled = !hasKey;
+    if (!hasKey) aiCheck.checked = false;
+    keyLine.textContent = hasKey ? 'Gemini API 키가 저장돼 있어요.' : '그림을 만들려면 먼저 Gemini API 키가 필요해요.';
+    aiPhotoLabel.hidden = aiNote.hidden = !(aiCheck.checked && photoBlob);
+  }
+
   // 주제 선택 카드 (라디오 버튼)
   const themeCards = THEMES.map((theme, index) =>
     el('label', { class: 'theme-opt', style: `--a:${theme.accent};--c:${theme.container};` },
@@ -200,6 +243,11 @@ function renderCreate() {
           el('p', { class: 'hint' }, '선택한 사진이 표지와 매 페이지의 장면 속에 나와요. 사진은 이 기기 안에만 저장돼요.'))),
     ),
     el('fieldset', {}, el('legend', {}, '이야기 주제'), el('div', { class: 'themes' }, themeCards)),
+    el('div', { class: 'field' },
+      el('span', { class: 'label' }, '그림 (선택)'),
+      el('div', { class: 'ai-box' },
+        el('label', { class: 'check' }, aiCheck, 'Gemini로 장면마다 그림 만들기'),
+        aiPhotoLabel, aiNote, keyLine, keyBtn)),
     errorText,
     submitBtn,
   );
@@ -215,10 +263,15 @@ function renderCreate() {
     try {
       const ageText = makeAgeText(birthdayInput.value);
       const story = buildStory(name, ageText, selectedTheme);
-      const id = await addBook({
+      const useAi = aiCheck.checked && !!getGeminiKey();
+      const newBook = {
         title: story.title, babyName: name, themeId: selectedTheme, ageText,
         createdAt: Date.now(), photo: photoBlob, pages: story.pages,
-      });
+        images: new Array(story.pages.length + 1).fill(null), // 삽화 칸 (0 = 표지)
+      };
+      if (useAi) newBook.illust = { usePhoto: aiPhoto.checked && !!photoBlob };
+      const id = await addBook(newBook);
+      if (useAi) pendingIllustStart = id; // 읽기 화면이 열리면 그림 만들기를 바로 시작해요.
       location.hash = `#/book/${id}`;
       toast('동화책이 만들어졌어요!');
     } catch {
@@ -236,6 +289,7 @@ function renderCreate() {
     ),
     form,
   ));
+  syncAi();
   nameInput.focus();
 }
 
@@ -247,13 +301,13 @@ function bookToText(book) {
 }
 
 // 공유: 되는 기기에서는 공유 창(사진 포함), 안 되면 글을 복사합니다.
-async function shareBook(book) {
+async function shareBook(book, coverBlob) {
   const text = bookToText(book);
   try {
     if (navigator.share) {
       const data = { title: book.title, text };
-      if (book.photo) {
-        const file = new File([book.photo], 'cover.jpg', { type: 'image/jpeg' });
+      if (coverBlob) {
+        const file = new File([coverBlob], 'cover.jpg', { type: 'image/jpeg' });
         if (navigator.canShare && navigator.canShare({ files: [file] })) data.files = [file];
       }
       await navigator.share(data);
@@ -267,31 +321,133 @@ async function shareBook(book) {
   }
 }
 
+// 만들기 직후 그림 생성을 자동으로 시작할 책 id
+let pendingIllustStart = null;
+
 async function renderReader(id) {
   const book = await getBook(id);
   if (!book) { location.hash = '#/'; return; }
   const theme = getTheme(book.themeId);
-  const url = book.photo ? photoUrl(book.photo) : null;
+  const photo = book.photo ? photoUrl(book.photo) : null;
 
-  // 사진 액자 (사진이 없으면 주제 색 바탕에 이모지)
-  const makeFrame = (extraClass = '') => el('div', { class: `frame ${extraClass}` },
-    el('div', { class: 'inner' }, url ? el('img', { src: url, alt: `${book.babyName}의 사진` }) : el('span', { 'aria-hidden': 'true' }, theme.emoji)));
+  const total = book.pages.length + 1;                  // 표지 + 본문
+  const images = Array.from({ length: total }, (_, i) => (book.images && book.images[i]) || null); // 삽화
+  let illust = book.illust || null;                     // 이 책의 그림 설정 (없으면 아직 그림 안 만든 책)
+  const frames = [];                                    // 쪽마다의 사진 액자 요소
+  const redrawBtns = [];                                // 쪽마다의 "다시 그리기" 버튼
+
+  // 액자 안을 그립니다: 삽화 > 아기 사진 > 이모지 순서로 보여줘요.
+  function paintFrame(i) {
+    const inner = frames[i].querySelector('.inner');
+    if (images[i]) {
+      inner.replaceChildren(el('img', { src: photoUrl(images[i]), alt: i === 0 ? `${book.title} 표지 그림` : book.pages[i - 1].scene }));
+    } else if (photo) {
+      inner.replaceChildren(el('img', { src: photo, alt: `${book.babyName}의 사진` }));
+    } else {
+      inner.replaceChildren(el('span', { 'aria-hidden': 'true' }, theme.emoji));
+    }
+  }
+  const makeFrame = (i, extraClass = '') => {
+    frames[i] = el('div', { class: `frame ${extraClass}` }, el('div', { class: 'inner' }));
+    paintFrame(i);
+    return frames[i];
+  };
+  const makeRedraw = (i) => {
+    redrawBtns[i] = el('button', { class: 'btn btn-outline redraw', type: 'button', hidden: !illust, onclick: () => generate([i]) }, '🎨 이 장면 다시 그리기');
+    return redrawBtns[i];
+  };
 
   // 표지 + 본문 10쪽
   const spreads = [
     el('section', { class: 'spread', 'aria-label': '표지' },
       el('div', { class: 'page' },
-        makeFrame('cover-frame'),
+        makeFrame(0, 'cover-frame'),
         el('h2', { class: 'cover-title' }, book.title),
-        el('p', { class: 'cover-sub' }, `${book.babyName} · ${book.ageText}`))),
+        el('p', { class: 'cover-sub' }, `${book.babyName} · ${book.ageText}`),
+        makeRedraw(0))),
     ...book.pages.map((page, i) => el('section', { class: 'spread', 'aria-label': `${i + 1}쪽` },
       el('div', { class: 'page' },
         el('span', { class: 'chip' }, page.scene),
-        makeFrame(),
-        el('p', { class: 'story' }, page.text)))),
+        makeFrame(i + 1),
+        el('p', { class: 'story' }, page.text),
+        makeRedraw(i + 1)))),
   ];
-  const total = spreads.length;
 
+  /* --- 그림 만들기 --- */
+  const genText = el('span');
+  const stopBtn = el('button', { class: 'btn btn-outline', type: 'button', hidden: true, onclick: () => running && running.abort() }, '멈추기');
+  const genBar = el('div', { class: 'gen-bar', role: 'status', 'aria-live': 'polite' }, genText, stopBtn);
+  let running = null; // 진행 중이면 AbortController
+  let hideTimer = null;
+
+  function showStatus(text, { stoppable = false, autoHide = false } = {}) {
+    clearTimeout(hideTimer);
+    genText.textContent = text;
+    stopBtn.hidden = !stoppable;
+    genBar.classList.add('show');
+    if (autoHide) hideTimer = setTimeout(() => genBar.classList.remove('show'), 6000);
+  }
+
+  // indices 에 적힌 쪽(0 = 표지)의 그림을 차례로 만듭니다. 표지를 먼저 만들어 다른 쪽의 참고 그림으로 써요.
+  async function generate(indices) {
+    if (running) return;
+    if (!getGeminiKey()) { openSettings(() => { if (getGeminiKey()) generate(indices); }); return; }
+    const controller = new AbortController();
+    running = controller;
+    cleanupFns.push(() => controller.abort()); // 화면을 떠나면 멈춥니다. (만든 그림은 이미 저장돼 있어요.)
+    const usePhoto = !!(illust && illust.usePhoto && book.photo);
+    let made = 0;
+    let failed = 0;
+    let reason = '';
+
+    for (const [n, i] of indices.entries()) {
+      if (controller.signal.aborted) break;
+      showStatus(`그림 만드는 중 ${n + 1} / ${indices.length} · 이 화면을 떠나면 멈춰요`, { stoppable: true });
+      frames[i].classList.add('busy');
+      try {
+        const refs = usePhoto ? [book.photo] : [];
+        const coverRef = i !== 0 ? images[0] : null;
+        if (coverRef) refs.push(coverRef);
+        const prompt = i === 0 ? coverPrompt(book, usePhoto) : pagePrompt(book, i - 1, usePhoto, !!coverRef);
+        const blob = await generateIllustration({ prompt, refs, signal: controller.signal });
+        images[i] = blob;
+        await saveIllustration(book.id, i, blob, total);
+        if (controller.signal.aborted) break;
+        paintFrame(i);
+        made += 1;
+      } catch (err) {
+        if (controller.signal.aborted || err.name === 'AbortError') break;
+        failed += 1;
+        reason = friendlyError(err);
+        if (err.kind === 'auth' || err.kind === 'quota') break; // 계속해도 실패할 가능성이 커서 멈춰요.
+      }
+      frames[i].classList.remove('busy');
+    }
+
+    frames.forEach((f) => f.classList.remove('busy'));
+    running = null;
+    if (controller.signal.aborted) { showStatus('멈췄어요. 🎨를 누르면 이어서 만들어요.', { autoHide: true }); return; }
+    if (failed > 0) showStatus(`${made}장 만들었고 ${failed}장은 못 만들었어요. ${reason} 🎨를 누르면 이어서 만들어요.`);
+    else { showStatus('그림이 모두 준비됐어요!', { autoHide: true }); }
+  }
+
+  // 위쪽 🎨 버튼: 아직 그림이 없는 쪽만 이어서 만듭니다.
+  async function onPaintClick() {
+    if (running) { toast('그림을 만드는 중이에요.'); return; }
+    if (!getGeminiKey()) { openSettings(() => { if (getGeminiKey()) onPaintClick(); }); return; }
+    if (!illust) {
+      const choice = await askIllustOptions(!!book.photo);
+      if (!choice) return;
+      illust = { usePhoto: choice.usePhoto };
+      await saveIllustSettings(book.id, illust);
+      redrawBtns.forEach((b) => { b.hidden = false; });
+    }
+    const missing = images.map((img, i) => (img ? -1 : i)).filter((i) => i >= 0);
+    if (missing.length === 0) { toast('모든 쪽에 그림이 있어요. 쪽마다 “다시 그리기”로 바꿀 수 있어요.'); return; }
+    generate(missing);
+  }
+
+  /* --- 넘기기 --- */
   const track = el('div', { class: 'track', tabindex: '0', role: 'group', 'aria-label': '동화책 페이지' }, spreads);
   const counter = el('span', { class: 'page-count' });
   const prevBtn = el('button', { class: 'btn btn-outline', onclick: () => goTo(current() - 1) }, '← 이전');
@@ -318,7 +474,7 @@ async function renderReader(id) {
 
   // 키보드 좌우 화살표로도 넘길 수 있어요.
   const onKey = (e) => {
-    if (e.target.closest && e.target.closest('input, textarea')) return;
+    if (e.target.closest && e.target.closest('input, textarea, dialog')) return;
     if (e.key === 'ArrowRight') goTo(current() + 1);
     if (e.key === 'ArrowLeft') goTo(current() - 1);
   };
@@ -336,14 +492,22 @@ async function renderReader(id) {
     el('header', { class: 'topbar' },
       el('a', { class: 'icon-btn', href: '#/', 'aria-label': '뒤로' }, '←'),
       el('h2', {}, book.title),
-      el('button', { class: 'icon-btn', 'aria-label': '공유하기', title: '공유하기', onclick: () => shareBook(book) }, '⤴'),
+      el('button', { class: 'icon-btn', 'aria-label': 'AI 그림 만들기', title: 'AI 그림 만들기', onclick: onPaintClick }, '🎨'),
+      el('button', { class: 'icon-btn', 'aria-label': '공유하기', title: '공유하기', onclick: () => shareBook(book, images[0] || book.photo) }, '⤴'),
     ),
+    genBar,
     track,
     el('nav', { class: 'reader-nav', 'aria-label': '페이지 넘기기' }, prevBtn, counter, nextBtn),
   );
   app.replaceChildren(reader);
   updateNav();
   track.focus({ preventScroll: true });
+
+  // 방금 만든 책이면 그림 만들기를 바로 시작합니다.
+  if (pendingIllustStart === book.id) {
+    pendingIllustStart = null;
+    if (illust) generate(images.map((_, i) => i));
+  }
 }
 
 /* ---------- 주소에 따라 화면 고르기 ---------- */

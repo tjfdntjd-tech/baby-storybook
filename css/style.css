@@ -178,6 +178,28 @@ dialog p { margin: 0 0 6px; }
 #confirm-title { font-family: var(--font-display); font-size: 1.2rem; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 
+/* ===== AI 그림 ===== */
+.small { font-size: .88rem; }
+.check { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; font-family: var(--font-body); font-size: 1rem; margin-bottom: 4px; }
+.check input { width: 22px; height: 22px; margin-top: 2px; accent-color: var(--pink); flex: none; }
+.ai-box { border: 2px solid var(--outline); border-radius: 18px; padding: 14px 16px; background: var(--paper); display: grid; gap: 10px; }
+.ai-box .link-btn { font: inherit; color: var(--on); background: none; border: 0; padding: 0; text-decoration: underline; cursor: pointer; text-align: left; }
+.settings-form { display: grid; gap: 8px; min-width: min(80vw, 340px); }
+.settings-form label { font-family: var(--font-display); }
+.settings-form .notes { margin: 0; padding-left: 1.1em; }
+.settings-form details { margin-top: 4px; }
+.settings-form summary { cursor: pointer; margin-bottom: 6px; }
+#settings-title, #illust-title { font-family: var(--font-display); font-size: 1.2rem; }
+.gen-bar { flex: none; max-width: 760px; width: 100%; margin: 0 auto; padding: 0 16px 4px; display: none; align-items: center; gap: 10px; justify-content: center; text-align: center; font-size: .92rem; color: var(--on); }
+.gen-bar.show { display: flex; }
+.gen-bar .btn { min-height: 34px; padding: 0 1em; font-size: .9rem; }
+.frame.busy .inner::after {
+  content: '그림 그리는 중…'; position: absolute; inset: 10px; border-radius: 12px; display: grid; place-items: center;
+  background: rgba(255, 248, 243, .78); color: var(--on); font-family: var(--font-display); font-size: 1.05rem;
+}
+.dialog-actions.rev { flex-direction: row-reverse; flex-wrap: wrap; }
+.redraw { font-size: .9rem; min-height: 38px; padding: 0 1em; }
+
 /* 움직임을 줄이고 싶은 사용자 설정을 존중합니다. */
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; scroll-behavior: auto !important; }

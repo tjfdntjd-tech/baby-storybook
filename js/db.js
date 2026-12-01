@@ -53,3 +53,35 @@ function addBook(book) {
 function deleteBook(id) {
   return withStore('readwrite', (s) => s.delete(id));
 }
+
+// 저장된 책 한 권을 읽고 → 고치고 → 다시 저장합니다. (한 번의 작업 안에서 처리해서 안전해요.)
+// change 는 책 객체를 받아 직접 고치는 함수예요.
+async function patchBook(id, change) {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE, 'readwrite');
+    const store = tx.objectStore(STORE);
+    const req = store.get(id);
+    req.onsuccess = () => {
+      const book = req.result;
+      if (!book) return;
+      change(book);
+      store.put(book);
+    };
+    tx.oncomplete = () => { db.close(); resolve(); };
+    tx.onerror = () => { db.close(); reject(tx.error); };
+  });
+}
+
+// 삽화 한 장 저장. index 0 = 표지, 1~10 = 본문 쪽
+function saveIllustration(id, index, blob, totalSlots) {
+  return patchBook(id, (book) => {
+    if (!book.images) book.images = new Array(totalSlots).fill(null);
+    book.images[index] = blob;
+  });
+}
+
+// 책의 그림 설정(사진을 참고할지 등) 저장
+function saveIllustSettings(id, settings) {
+  return patchBook(id, (book) => { book.illust = settings; });
+}

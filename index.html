@@ -28,11 +28,53 @@
     </form>
   </dialog>
 
+  <!-- Gemini 설정 창 -->
+  <dialog id="settings-dialog">
+    <form method="dialog" class="settings-form">
+      <p id="settings-title">Gemini 그림 설정</p>
+      <p class="muted small">동화 장면마다 AI가 그림을 그려 줘요. Google AI Studio에서 받은 API 키가 필요해요.
+        <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">키 받기</a></p>
+      <label for="gemini-key">API 키</label>
+      <input type="password" id="gemini-key" autocomplete="off" spellcheck="false" placeholder="AIza…">
+      <ul class="notes small muted">
+        <li>키는 이 브라우저에만 저장돼요. 그림 요청은 이 기기에서 Google로 바로 전송돼요.</li>
+        <li>공용 컴퓨터에서는 쓴 뒤에 “키 지우기”를 눌러 주세요.</li>
+        <li>요금과 사용 한도는 Google 계정 설정을 따라요.</li>
+      </ul>
+      <details>
+        <summary class="small">고급: 모델 이름</summary>
+        <input type="text" id="gemini-model" autocomplete="off" spellcheck="false">
+        <p class="muted small">그림이 안 만들어지면 Google 문서의 최신 이미지 모델 이름으로 바꿔 보세요.</p>
+      </details>
+      <!-- Enter 키를 눌렀을 때 "저장"이 실행되도록 저장 버튼을 맨 앞에 두고, 화면에서만 오른쪽에 보이게 합니다. -->
+      <div class="dialog-actions rev">
+        <button class="btn btn-primary" value="save">저장</button>
+        <button class="btn btn-text" value="cancel">취소</button>
+        <button class="btn btn-text" value="clear">키 지우기</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 이미 만든 책에 그림을 넣을 때 묻는 창 -->
+  <dialog id="illust-dialog">
+    <form method="dialog">
+      <p id="illust-title">이 책에 그림을 만들까요?</p>
+      <p class="muted small">쪽마다 장면에 맞는 그림을 만들어요. 몇 분 걸릴 수 있어요.</p>
+      <label class="check" id="illust-photo-label"><input type="checkbox" id="illust-usephoto"> 아기 사진을 참고해서 그리기</label>
+      <p class="muted small" id="illust-photo-note">참고하면 아기 사진이 Google로 전송돼요. 무료 요금제에서는 입력 내용이 서비스 개선에 쓰일 수 있으니 Google 약관을 확인해 주세요.</p>
+      <div class="dialog-actions">
+        <button class="btn btn-text" value="cancel">취소</button>
+        <button class="btn btn-primary" value="start">그림 만들기</button>
+      </div>
+    </form>
+  </dialog>
+
   <!-- 잠깐 떴다 사라지는 안내 문구 -->
   <div id="toast" role="status"></div>
 
   <script src="js/stories.js"></script>
   <script src="js/db.js"></script>
+  <script src="js/gemini.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>
