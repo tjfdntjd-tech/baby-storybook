@@ -74,6 +74,20 @@ function openSettings(onDone) {
   const modelInput = document.getElementById('gemini-model');
   keyInput.value = getGeminiKey();
   modelInput.value = getGeminiModel();
+  // "키 테스트": 저장하기 전에 지금 입력한 키가 되는지 확인해 볼 수 있어요.
+  const testBtn = document.getElementById('gemini-test');
+  const testResult = document.getElementById('gemini-test-result');
+  testResult.textContent = '';
+  testBtn.onclick = async () => {
+    testBtn.disabled = true;
+    testResult.textContent = '확인하는 중…';
+    const saveModel = getGeminiModel();
+    setGeminiModel(modelInput.value.trim()); // 입력한 모델 이름으로 확인해 봅니다.
+    const result = await testGeminiKey(keyInput.value.trim());
+    setGeminiModel(saveModel);
+    testResult.textContent = (result.ok ? '✅ ' : '❌ ') + result.message;
+    testBtn.disabled = false;
+  };
   dialog.addEventListener('close', () => {
     if (dialog.returnValue === 'save') {
       setGeminiKey(keyInput.value.trim());
@@ -84,6 +98,7 @@ function openSettings(onDone) {
       toast('API 키를 지웠어요.');
     }
     keyInput.value = ''; // 키가 화면에 남아 있지 않게 비웁니다.
+    testResult.textContent = '';
     if (onDone) onDone();
   }, { once: true });
   dialog.returnValue = 'cancel';

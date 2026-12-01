@@ -68,14 +68,20 @@ function base64ToBlob(base64, mime) {
 /* ---------- 오류 ---------- */
 
 // kind: 'auth'(키 문제) | 'quota'(요청 한도) | 'server'(Google 쪽 문제) | 'blocked'(그림이 안 나옴) | 'network' | 'other'
+// detail: Google 이 보내 준 실제 오류 문장 (원인을 찾을 때 가장 중요해요)
 class GeminiError extends Error {
-  constructor(kind, message) {
+  constructor(kind, message, detail = '') {
     super(message);
     this.kind = kind;
+    this.detail = detail;
   }
 }
 
 function friendlyError(err) {
+  const base = friendlyBase(err);
+  return err.detail ? `${base} (Google 응답: ${err.detail})` : base;
+}
+function friendlyBase(err) {
   switch (err.kind) {
     case 'auth': return 'API 키를 확인해 주세요. 키가 틀렸거나 사용할 수 없는 상태예요.';
     case 'quota': return '요청이 너무 많거나 무료 사용량을 다 썼어요. 잠시 뒤에 이어서 만들어 보세요.';
@@ -162,13 +168,53 @@ function findImageInResponse(json) {
 
 // HTTP 상태 코드를 알기 쉬운 오류로 바꿉니다.
 function errorFromResponse(status, bodyText) {
-  const lower = (bodyText || '').toLowerCase();
+  const text = bodyText || '';
+  const lower = text.toLowerCase();
+  // Google 오류 JSON 에서 사람이 읽을 문장만 꺼냅니다. (키 자체는 들어 있지 않아요.)
+  let detail = '';
+  try { detail = JSON.parse(text).error.message || ''; } catch { detail = text; }
+  detail = `${status} ${detail}`.replace(/\s+/g, ' ').trim().slice(0, 220);
   if (status === 401 || status === 403 || lower.includes('api key not valid') || lower.includes('api_key_invalid')) {
-    return new GeminiError('auth', 'API 키 오류');
+    return new GeminiError('auth', 'API 키 오류', detail);
   }
-  if (status === 429) return new GeminiError('quota', '요청 한도 초과');
-  if (status >= 500) return new GeminiError('server', `서버 오류 ${status}`);
-  return new GeminiError('other', `요청 실패 ${status}: ${bodyText.slice(0, 200)}`);
+  if (status === 429) return new GeminiError('quota', '요청 한도 초과', detail);
+  if (status >= 500) return new GeminiError('server', `서버 오류 ${status}`, detail);
+  return new GeminiError('other', `요청 실패 ${status}`, detail);
+}
+
+// 응답 안의 글자(모델이 한 말)를 모아 돌려줍니다. 그림이 안 나왔을 때 이유를 알려 줘요.
+function findTextInResponse(json) {
+  const texts = [];
+  const walk = (node) => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) { node.forEach(walk); return; }
+    if (node.type === 'thought' || node.thought === true) return;
+    if (typeof node.text === 'string' && (node.type === 'text' || node.type === undefined)) texts.push(node.text);
+    Object.values(node).forEach(walk);
+  };
+  walk(json);
+  return texts.join(' ').replace(/\s+/g, ' ').trim().slice(0, 220);
+}
+
+// 설정 화면의 "키 테스트": 모델 목록을 불러와 보며 키가 유효한지 확인합니다. (그림은 만들지 않아서 비용이 거의 없어요.)
+async function testGeminiKey(key) {
+  if (!key) return { ok: false, message: '키를 먼저 입력해 주세요.' };
+  let response;
+  try {
+    response = await fetch(`${GEMINI_BASE}/models?pageSize=200`, { headers: { 'x-goog-api-key': key } });
+  } catch {
+    return { ok: false, message: 'Google에 연결하지 못했어요. 인터넷 연결이나 광고 차단 확장 프로그램을 확인해 주세요.' };
+  }
+  const text = await response.text();
+  if (!response.ok) return { ok: false, message: friendlyError(errorFromResponse(response.status, text)) };
+  let names = [];
+  try { names = (JSON.parse(text).models || []).map((m) => String(m.name || '').replace(/^models\//, '')); } catch { /* 목록을 못 읽어도 키는 정상 */ }
+  const model = getGeminiModel();
+  const candidates = names.filter((n) => /image|banana/i.test(n)).slice(0, 6);
+  let message = '키는 정상이에요.';
+  if (names.includes(model)) message += ` 모델 "${model}"도 확인됐어요.`;
+  else if (candidates.length) message += ` 다만 목록에 "${model}"이 없어요(그래도 동작할 수는 있어요). 이미지 모델 후보: ${candidates.join(', ')}`;
+  return { ok: true, message };
 }
 
 async function postJson(url, body, signal) {
@@ -220,7 +266,7 @@ async function generateIllustration({ prompt, refs = [], signal }) {
       }
       if (!result.ok) throw errorFromResponse(result.status, result.text);
       const image = findImageInResponse(result.json);
-      if (!image) throw new GeminiError('blocked', '그림 없음');
+      if (!image) throw new GeminiError('blocked', '그림 없음', findTextInResponse(result.json));
       return await shrinkPhoto(base64ToBlob(image.data, image.mime), 1024);
     } catch (err) {
       lastError = err;
