@@ -82,6 +82,9 @@ function friendlyError(err) {
   return err.detail ? `${base} (Google 응답: ${err.detail})` : base;
 }
 function friendlyBase(err) {
+  if (err.kind === 'quota' && err.permanent) {
+    return '이 모델은 지금 요금제로는 쓸 수 없거나 오늘 분량을 다 썼어요. Google AI Studio에서 결제(유료 등급)를 켜거나, ⚙ → 고급에서 다른 모델 이름을 시도해 보세요.';
+  }
   switch (err.kind) {
     case 'auth': return 'API 키를 확인해 주세요. 키가 틀렸거나 사용할 수 없는 상태예요.';
     case 'quota': return '요청이 너무 많거나 무료 사용량을 다 썼어요. 잠시 뒤에 이어서 만들어 보세요.';
@@ -177,7 +180,12 @@ function errorFromResponse(status, bodyText) {
   if (status === 401 || status === 403 || lower.includes('api key not valid') || lower.includes('api_key_invalid')) {
     return new GeminiError('auth', 'API 키 오류', detail);
   }
-  if (status === 429) return new GeminiError('quota', '요청 한도 초과', detail);
+  if (status === 429) {
+    const err = new GeminiError('quota', '요청 한도 초과', detail);
+    // "limit: 0"(이 요금제로는 못 씀)이나 "per day"(오늘 분량 소진)는 잠깐 기다려도 해결되지 않아요.
+    err.permanent = /limit:\s*0\b|per day|PerDay/i.test(text);
+    return err;
+  }
   if (status >= 500) return new GeminiError('server', `서버 오류 ${status}`, detail);
   return new GeminiError('other', `요청 실패 ${status}`, detail);
 }
@@ -280,7 +288,7 @@ async function generateIllustration({ prompt, refs = [], signal }) {
       return await shrinkPhoto(base64ToBlob(image.data, image.mime), 1024);
     } catch (err) {
       lastError = err;
-      const retryable = err.kind === 'quota' || err.kind === 'server';
+      const retryable = (err.kind === 'quota' && !err.permanent) || err.kind === 'server';
       if (!retryable || attempt === 2) break;
       await sleep(attempt === 0 ? 15000 : 30000, signal); // 15초, 30초 쉬었다가 재시도
     }

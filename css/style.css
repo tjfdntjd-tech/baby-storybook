@@ -19,6 +19,8 @@
 }
 
 * { box-sizing: border-box; }
+/* hidden 속성이 .btn 처럼 display 를 지정한 요소에도 확실히 먹히게 합니다. */
+[hidden] { display: none !important; }
 html, body { height: 100%; }
 body {
   margin: 0;

@@ -7,6 +7,9 @@
  *   #/book/3    → 3번 책 읽기
  */
 
+// 화면 설정창 아래에 표시돼요. 예전 파일이 캐시에 남아 있는지 확인할 때 쓰세요. (index.html 의 ?v6 와 맞춰요)
+const APP_VERSION = 'v6';
+
 const app = document.getElementById('app');
 const REDUCED_MOTION = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -47,13 +50,21 @@ function themeStyle(theme) {
   return `--accent:${theme.accent};--container:${theme.container};--on:${theme.on};`;
 }
 
-function toast(message) {
+function toast(message, ms = 2600) {
   const node = document.getElementById('toast');
   node.textContent = message;
   node.classList.add('show');
   clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => node.classList.remove('show'), 2600);
+  toast.timer = setTimeout(() => node.classList.remove('show'), ms);
 }
+
+// 예상 못 한 오류가 나도 조용히 넘어가지 않고 화면 아래에 알려 줍니다.
+window.addEventListener('error', (e) => toast(`오류: ${e.message}`, 9000));
+window.addEventListener('unhandledrejection', (e) => {
+  const reason = e.reason;
+  if (reason && reason.name === 'AbortError') return; // 사용자가 멈춘 것은 오류가 아니에요.
+  toast(`오류: ${(reason && reason.message) || reason}`, 9000);
+});
 
 // 삭제 확인 창을 띄우고, 사용자가 '삭제'를 누르면 true 를 돌려줍니다.
 function confirmDelete(title) {
@@ -78,6 +89,7 @@ function openSettings(onDone) {
   const testBtn = document.getElementById('gemini-test');
   const testResult = document.getElementById('gemini-test-result');
   testResult.textContent = '';
+  document.getElementById('app-version').textContent = `앱 버전 ${APP_VERSION}`;
   testBtn.onclick = async () => {
     testBtn.disabled = true;
     testResult.textContent = '확인하는 중…';
@@ -85,7 +97,8 @@ function openSettings(onDone) {
     setGeminiModel(modelInput.value.trim()); // 입력한 모델 이름으로 확인해 봅니다.
     const result = await testGeminiKey(keyInput.value.trim());
     setGeminiModel(saveModel);
-    testResult.textContent = (result.ok ? '✅ ' : '❌ ') + result.message;
+    const notSaved = result.ok && keyInput.value.trim() !== getGeminiKey();
+    testResult.textContent = (result.ok ? '✅ ' : '❌ ') + result.message + (notSaved ? ' 아래 “저장”을 눌러야 적용돼요!' : '');
     testBtn.disabled = false;
   };
   dialog.addEventListener('close', () => {
@@ -449,6 +462,7 @@ async function renderReader(id) {
   // 위쪽 🎨 버튼: 아직 그림이 없는 쪽만 이어서 만듭니다.
   async function onPaintClick() {
     if (running) { toast('그림을 만드는 중이에요.'); return; }
+    if (!getGeminiKey()) toast('먼저 Gemini API 키를 저장해 주세요.');
     if (!getGeminiKey()) { openSettings(() => { if (getGeminiKey()) onPaintClick(); }); return; }
     if (!illust) {
       const choice = await askIllustOptions(!!book.photo);
