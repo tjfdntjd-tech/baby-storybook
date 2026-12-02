@@ -263,7 +263,7 @@ async function generateMuseIllustration({ prompt, refs = [], signal }) {
         form.append('prompt', prompt);
         form.append('n', '1');
         form.append('size', '1024x1024');
-        refs.forEach((blob, i) => form.append('image[]', blob, `ref${i + 1}.jpg`));
+        refs.forEach((blob, i) => form.append(`image[${i}]`, blob, `ref${i + 1}.jpg`));
         json = await museRequest('/images/edits', { method: 'POST', body: form }, signal);
       }
       const blob = await imageFromResponse(json, signal);

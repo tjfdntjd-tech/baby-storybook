@@ -7,8 +7,8 @@
  *   #/book/3    → 3번 책 읽기
  */
 
-// 화면 설정창 아래에 표시돼요. 예전 파일이 캐시에 남아 있는지 확인할 때 쓰세요. (index.html 의 ?v9 와 맞춰요)
-const APP_VERSION = 'v9';
+// 화면 설정창 아래에 표시돼요. 예전 파일이 캐시에 남아 있는지 확인할 때 쓰세요. (index.html 의 ?v10 와 맞춰요)
+const APP_VERSION = 'v10';
 
 const app = document.getElementById('app');
 const REDUCED_MOTION = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
