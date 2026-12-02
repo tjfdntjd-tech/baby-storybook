@@ -7,8 +7,8 @@
  *   #/book/3    → 3번 책 읽기
  */
 
-// 화면 설정창 아래에 표시돼요. 예전 파일이 캐시에 남아 있는지 확인할 때 쓰세요. (index.html 의 ?v6 와 맞춰요)
-const APP_VERSION = 'v6';
+// 화면 설정창 아래에 표시돼요. 예전 파일이 캐시에 남아 있는지 확인할 때 쓰세요. (index.html 의 ?v7 와 맞춰요)
+const APP_VERSION = 'v7';
 
 const app = document.getElementById('app');
 const REDUCED_MOTION = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -36,6 +36,12 @@ function el(tag, attrs = {}, ...children) {
     node.append(child.nodeType ? child : document.createTextNode(child));
   }
   return node;
+}
+
+// 저장된 그림은 Blob(파일) 이거나, 무료 서비스에서 파일을 못 받았을 때는 이미지 주소(글자)예요.
+// 어느 쪽이든 <img> 에 넣을 수 있는 주소로 바꿔 줍니다.
+function imageSrc(value) {
+  return typeof value === 'string' ? value : photoUrl(value);
 }
 
 // Blob(사진 파일)을 화면에 보여줄 수 있는 주소로 바꿉니다. 화면을 떠날 때 자동으로 정리돼요.
@@ -78,18 +84,30 @@ function confirmDelete(title) {
   });
 }
 
-// Gemini 설정 창을 엽니다. 창이 닫히면(저장/취소/지우기 무엇이든) onDone 을 호출해요.
+// 그림 설정 창을 엽니다. 창이 닫히면(저장/취소/지우기 무엇이든) onDone 을 호출해요.
 function openSettings(onDone) {
   const dialog = document.getElementById('settings-dialog');
   const keyInput = document.getElementById('gemini-key');
   const modelInput = document.getElementById('gemini-model');
-  keyInput.value = getGeminiKey();
-  modelInput.value = getGeminiModel();
-  // "키 테스트": 저장하기 전에 지금 입력한 키가 되는지 확인해 볼 수 있어요.
+  const geminiFields = document.getElementById('gemini-fields');
+  const radios = [...dialog.querySelectorAll('input[name=provider]')];
   const testBtn = document.getElementById('gemini-test');
   const testResult = document.getElementById('gemini-test-result');
+
+  keyInput.value = getGeminiKey();
+  modelInput.value = getGeminiModel();
   testResult.textContent = '';
   document.getElementById('app-version').textContent = `앱 버전 ${APP_VERSION}`;
+
+  // 지금 선택된 그림 서비스를 표시하고, Gemini 칸은 Gemini 일 때만 보여줘요.
+  const showProvider = () => {
+    const chosen = radios.find((r) => r.checked)?.value;
+    geminiFields.hidden = chosen !== 'gemini';
+  };
+  radios.forEach((r) => { r.checked = r.value === getImageProvider(); r.onchange = showProvider; });
+  showProvider();
+
+  // "키 테스트": 저장하기 전에 지금 입력한 키가 되는지 확인해 볼 수 있어요.
   testBtn.onclick = async () => {
     testBtn.disabled = true;
     testResult.textContent = '확인하는 중…';
@@ -101,8 +119,11 @@ function openSettings(onDone) {
     testResult.textContent = (result.ok ? '✅ ' : '❌ ') + result.message + (notSaved ? ' 아래 “저장”을 눌러야 적용돼요!' : '');
     testBtn.disabled = false;
   };
+
   dialog.addEventListener('close', () => {
     if (dialog.returnValue === 'save') {
+      const chosen = radios.find((r) => r.checked)?.value || 'free';
+      setImageProvider(chosen);
       setGeminiKey(keyInput.value.trim());
       setGeminiModel(modelInput.value.trim());
       toast('저장했어요.');
@@ -123,8 +144,9 @@ function askIllustOptions(hasPhoto) {
   const dialog = document.getElementById('illust-dialog');
   const check = document.getElementById('illust-usephoto');
   check.checked = false;
-  document.getElementById('illust-photo-label').hidden = !hasPhoto;
-  document.getElementById('illust-photo-note').hidden = !hasPhoto;
+  const canUsePhoto = hasPhoto && getImageProvider() === 'gemini'; // 무료 서비스는 사진을 참고하지 못해요.
+  document.getElementById('illust-photo-label').hidden = !canUsePhoto;
+  document.getElementById('illust-photo-note').hidden = !canUsePhoto;
   return new Promise((resolve) => {
     dialog.addEventListener('close', () => {
       resolve(dialog.returnValue === 'start' ? { usePhoto: check.checked } : null);
@@ -147,7 +169,7 @@ async function renderLibrary() {
   const header = el('header', { class: 'topbar' },
     el('h1', {}, '우리 아기 동화책'),
     books.length > 0 && el('a', { class: 'btn btn-primary', href: '#/new' }, '＋ 새 동화책'),
-    el('button', { class: 'icon-btn', 'aria-label': 'Gemini 그림 설정', title: '그림 설정', onclick: () => openSettings() }, '⚙'),
+    el('button', { class: 'icon-btn', 'aria-label': '그림 설정', title: '그림 설정', onclick: () => openSettings() }, '⚙'),
   );
 
   let body;
@@ -163,7 +185,7 @@ async function renderLibrary() {
       const theme = getTheme(book.themeId);
       const coverBlob = (book.images && book.images[0]) || book.photo; // 삽화가 있으면 삽화를 표지로
       const cover = coverBlob
-        ? el('img', { src: photoUrl(coverBlob), alt: '' })
+        ? el('img', { src: imageSrc(coverBlob), alt: '' })
         : el('span', { 'aria-hidden': 'true' }, theme.emoji);
       return el('li', { class: 'book', style: themeStyle(theme) },
         el('a', { class: 'book-link', href: `#/book/${book.id}` },
@@ -239,13 +261,16 @@ function renderCreate() {
   const aiPhotoLabel = el('label', { class: 'check' }, aiPhoto, '아기 사진을 참고해서 그리기');
   const aiNote = el('p', { class: 'hint' }, '참고하면 아기 사진이 Google로 전송돼요. 무료 요금제에서는 입력 내용이 서비스 개선에 쓰일 수 있으니 Google 약관을 확인해 주세요.');
   const keyLine = el('p', { class: 'hint' });
-  const keyBtn = el('button', { class: 'link-btn', type: 'button', onclick: () => openSettings(syncAi) }, 'API 키 설정');
+  const keyBtn = el('button', { class: 'link-btn', type: 'button', onclick: () => openSettings(syncAi) }, '그림 설정');
   function syncAi() {
-    const hasKey = !!getGeminiKey();
-    aiCheck.disabled = !hasKey;
-    if (!hasKey) aiCheck.checked = false;
-    keyLine.textContent = hasKey ? 'Gemini API 키가 저장돼 있어요.' : '그림을 만들려면 먼저 Gemini API 키가 필요해요.';
-    aiPhotoLabel.hidden = aiNote.hidden = !(aiCheck.checked && photoBlob);
+    const ready = isIllustrationReady();
+    const free = getImageProvider() === 'free';
+    aiCheck.disabled = !ready;
+    if (!ready) aiCheck.checked = false;
+    keyLine.textContent = free ? '무료 서비스(Pollinations)로 그려요. 한 장에 15~30초쯤 걸려요.'
+      : ready ? 'Gemini API 키가 저장돼 있어요.' : '그림을 만들려면 Gemini API 키를 넣거나 무료 서비스를 골라 주세요.';
+    keyBtn.textContent = '그림 설정';
+    aiPhotoLabel.hidden = aiNote.hidden = !(aiCheck.checked && photoBlob && !free);
   }
 
   // 주제 선택 카드 (라디오 버튼)
@@ -274,7 +299,7 @@ function renderCreate() {
     el('div', { class: 'field' },
       el('span', { class: 'label' }, '그림 (선택)'),
       el('div', { class: 'ai-box' },
-        el('label', { class: 'check' }, aiCheck, 'Gemini로 장면마다 그림 만들기'),
+        el('label', { class: 'check' }, aiCheck, 'AI로 장면마다 그림 만들기'),
         aiPhotoLabel, aiNote, keyLine, keyBtn)),
     errorText,
     submitBtn,
@@ -291,13 +316,13 @@ function renderCreate() {
     try {
       const ageText = makeAgeText(birthdayInput.value);
       const story = buildStory(name, ageText, selectedTheme);
-      const useAi = aiCheck.checked && !!getGeminiKey();
+      const useAi = aiCheck.checked && isIllustrationReady();
       const newBook = {
         title: story.title, babyName: name, themeId: selectedTheme, ageText,
         createdAt: Date.now(), photo: photoBlob, pages: story.pages,
         images: new Array(story.pages.length + 1).fill(null), // 삽화 칸 (0 = 표지)
       };
-      if (useAi) newBook.illust = { usePhoto: aiPhoto.checked && !!photoBlob };
+      if (useAi) newBook.illust = { usePhoto: aiPhoto.checked && !!photoBlob && getImageProvider() === 'gemini' };
       const id = await addBook(newBook);
       if (useAi) pendingIllustStart = id; // 읽기 화면이 열리면 그림 만들기를 바로 시작해요.
       location.hash = `#/book/${id}`;
@@ -334,7 +359,7 @@ async function shareBook(book, coverBlob) {
   try {
     if (navigator.share) {
       const data = { title: book.title, text };
-      if (coverBlob) {
+      if (coverBlob && typeof coverBlob !== 'string') { // 주소(글자)로만 저장된 그림은 파일로 공유할 수 없어요.
         const file = new File([coverBlob], 'cover.jpg', { type: 'image/jpeg' });
         if (navigator.canShare && navigator.canShare({ files: [file] })) data.files = [file];
       }
@@ -368,7 +393,7 @@ async function renderReader(id) {
   function paintFrame(i) {
     const inner = frames[i].querySelector('.inner');
     if (images[i]) {
-      inner.replaceChildren(el('img', { src: photoUrl(images[i]), alt: i === 0 ? `${book.title} 표지 그림` : book.pages[i - 1].scene }));
+      inner.replaceChildren(el('img', { src: imageSrc(images[i]), alt: i === 0 ? `${book.title} 표지 그림` : book.pages[i - 1].scene }));
     } else if (photo) {
       inner.replaceChildren(el('img', { src: photo, alt: `${book.babyName}의 사진` }));
     } else {
@@ -419,24 +444,28 @@ async function renderReader(id) {
   // indices 에 적힌 쪽(0 = 표지)의 그림을 차례로 만듭니다. 표지를 먼저 만들어 다른 쪽의 참고 그림으로 써요.
   async function generate(indices) {
     if (running) return;
-    if (!getGeminiKey()) { openSettings(() => { if (getGeminiKey()) generate(indices); }); return; }
+    if (!isIllustrationReady()) { openSettings(() => { if (isIllustrationReady()) generate(indices); }); return; }
     const controller = new AbortController();
     running = controller;
     cleanupFns.push(() => controller.abort()); // 화면을 떠나면 멈춥니다. (만든 그림은 이미 저장돼 있어요.)
-    const usePhoto = !!(illust && illust.usePhoto && book.photo);
+    const provider = getImageProvider();
+    const usePhoto = provider === 'gemini' && !!(illust && illust.usePhoto && book.photo);
     let made = 0;
     let failed = 0;
     let reason = '';
 
     for (const [n, i] of indices.entries()) {
       if (controller.signal.aborted) break;
-      showStatus(`그림 만드는 중 ${n + 1} / ${indices.length} · 이 화면을 떠나면 멈춰요`, { stoppable: true });
+      const slowNote = provider === 'free' ? ' · 한 장에 15~30초 걸려요' : '';
+      showStatus(`그림 만드는 중 ${n + 1} / ${indices.length}${slowNote} · 이 화면을 떠나면 멈춰요`, { stoppable: true });
       frames[i].classList.add('busy');
       try {
         const refs = usePhoto ? [book.photo] : [];
-        const coverRef = i !== 0 ? images[0] : null;
+        // 표지 그림(파일)이 있으면 다른 쪽의 참고 그림으로 씁니다. (Gemini 만, 주소로만 저장된 그림은 제외)
+        const coverRef = provider === 'gemini' && i !== 0 && images[0] && typeof images[0] !== 'string' ? images[0] : null;
         if (coverRef) refs.push(coverRef);
-        const prompt = i === 0 ? coverPrompt(book, usePhoto) : pagePrompt(book, i - 1, usePhoto, !!coverRef);
+        const prompt = provider === 'free' ? freePrompt(book, i)
+          : i === 0 ? coverPrompt(book, usePhoto) : pagePrompt(book, i - 1, usePhoto, !!coverRef);
         const blob = await generateIllustration({ prompt, refs, signal: controller.signal });
         images[i] = blob;
         await saveIllustration(book.id, i, blob, total);
@@ -462,8 +491,8 @@ async function renderReader(id) {
   // 위쪽 🎨 버튼: 아직 그림이 없는 쪽만 이어서 만듭니다.
   async function onPaintClick() {
     if (running) { toast('그림을 만드는 중이에요.'); return; }
-    if (!getGeminiKey()) toast('먼저 Gemini API 키를 저장해 주세요.');
-    if (!getGeminiKey()) { openSettings(() => { if (getGeminiKey()) onPaintClick(); }); return; }
+    if (!isIllustrationReady()) toast('먼저 그림 서비스를 설정해 주세요.');
+    if (!isIllustrationReady()) { openSettings(() => { if (isIllustrationReady()) onPaintClick(); }); return; }
     if (!illust) {
       const choice = await askIllustOptions(!!book.photo);
       if (!choice) return;

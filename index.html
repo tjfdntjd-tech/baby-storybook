@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Gowun+Dodum&family=Jua&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/style.css?v6">
+  <link rel="stylesheet" href="css/style.css?v7">
 </head>
 <body>
   <!-- 화면은 모두 이 <main> 안에 app.js 가 그려 넣어요. -->
@@ -28,33 +28,41 @@
     </form>
   </dialog>
 
-  <!-- Gemini 설정 창 -->
+  <!-- 그림 설정 창 -->
   <dialog id="settings-dialog">
     <form method="dialog" class="settings-form">
-      <p id="settings-title">Gemini 그림 설정</p>
-      <p class="muted small">동화 장면마다 AI가 그림을 그려 줘요. Google AI Studio에서 받은 API 키가 필요해요.
-        <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">키 받기</a></p>
-      <label for="gemini-key">API 키</label>
-      <input type="password" id="gemini-key" autocomplete="off" spellcheck="false" placeholder="AIza…">
-      <button class="btn btn-outline" type="button" id="gemini-test">키 테스트</button>
-      <p class="small" id="gemini-test-result" role="status" aria-live="polite"></p>
-      <ul class="notes small muted">
-        <li>키는 이 브라우저에만 저장돼요. 그림 요청은 이 기기에서 Google로 바로 전송돼요.</li>
-        <li>공용 컴퓨터에서는 쓴 뒤에 “키 지우기”를 눌러 주세요.</li>
-        <li>이미지 모델은 무료 요금제에서 한도가 0일 수 있어요. 그럴 땐 Google AI Studio에서 결제를 켜거나 아래 고급에서 다른 모델을 써 보세요.</li>
-      </ul>
+      <p id="settings-title">그림 설정</p>
+      <fieldset class="provider">
+        <legend class="small">그림 서비스</legend>
+        <label class="check"><input type="radio" name="provider" value="free">
+          <span>무료 (Pollinations) — 키가 필요 없어요. 한 장에 15~30초쯤 걸리고 가끔 멈춰요. 아기 사진은 참고하지 못하고, 장면 글이 외부 서비스로 전송돼요(아기 이름은 “아기”로 바꿔서 보내요).</span></label>
+        <label class="check"><input type="radio" name="provider" value="gemini">
+          <span>Gemini — API 키가 필요하고 아기 사진을 참고할 수 있어요. 모델에 따라 유료 요금제가 필요할 수 있어요.</span></label>
+      </fieldset>
+      <div id="gemini-fields">
+        <p class="muted small">Google AI Studio에서 받은 API 키를 넣어 주세요. <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">키 받기</a></p>
+        <label for="gemini-key">API 키</label>
+        <input type="password" id="gemini-key" autocomplete="off" spellcheck="false" placeholder="AIza…">
+        <button class="btn btn-outline" type="button" id="gemini-test">키 테스트</button>
+        <p class="small" id="gemini-test-result" role="status" aria-live="polite"></p>
+        <ul class="notes small muted">
+          <li>키는 이 브라우저에만 저장돼요. 그림 요청은 이 기기에서 Google로 바로 전송돼요.</li>
+          <li>공용 컴퓨터에서는 쓴 뒤에 “키 지우기”를 눌러 주세요.</li>
+          <li>이미지 모델은 무료 요금제에서 한도가 0일 수 있어요. 그럴 땐 Google AI Studio에서 결제를 켜거나 아래 고급에서 다른 모델을 써 보세요.</li>
+        </ul>
+        <details>
+          <summary class="small">고급: 모델 이름</summary>
+          <input type="text" id="gemini-model" list="gemini-model-list" autocomplete="off" spellcheck="false">
+          <datalist id="gemini-model-list">
+            <option value="gemini-nano-banana-2.1"></option>
+            <option value="gemini-3.1-flash-lite-image"></option>
+            <option value="gemini-3.1-flash-image"></option>
+            <option value="gemini-2.5-flash-image"></option>
+          </datalist>
+          <p class="muted small">입력칸을 눌러 후보를 고르거나 직접 적을 수 있어요. 모델마다 무료 사용 가능 여부가 달라요.</p>
+        </details>
+      </div>
       <p class="muted small" id="app-version"></p>
-      <details>
-        <summary class="small">고급: 모델 이름</summary>
-        <input type="text" id="gemini-model" list="gemini-model-list" autocomplete="off" spellcheck="false">
-        <datalist id="gemini-model-list">
-          <option value="gemini-nano-banana-2.1"></option>
-          <option value="gemini-3.1-flash-lite-image"></option>
-          <option value="gemini-3.1-flash-image"></option>
-          <option value="gemini-2.5-flash-image"></option>
-        </datalist>
-        <p class="muted small">입력칸을 눌러 후보를 고르거나 직접 적을 수 있어요. 모델마다 무료 사용 가능 여부가 달라요.</p>
-      </details>
       <!-- Enter 키를 눌렀을 때 "저장"이 실행되도록 저장 버튼을 맨 앞에 두고, 화면에서만 오른쪽에 보이게 합니다. -->
       <div class="dialog-actions rev">
         <button class="btn btn-primary" value="save">저장</button>
@@ -81,9 +89,9 @@
   <!-- 잠깐 떴다 사라지는 안내 문구 -->
   <div id="toast" role="status"></div>
 
-  <script src="js/stories.js?v6"></script>
-  <script src="js/db.js?v6"></script>
-  <script src="js/gemini.js?v6"></script>
-  <script src="js/app.js?v6"></script>
+  <script src="js/stories.js?v7"></script>
+  <script src="js/db.js?v7"></script>
+  <script src="js/gemini.js?v7"></script>
+  <script src="js/app.js?v7"></script>
 </body>
 </html>

@@ -188,6 +188,10 @@ dialog p { margin: 0 0 6px; }
 .ai-box .link-btn { font: inherit; color: var(--on); background: none; border: 0; padding: 0; text-decoration: underline; cursor: pointer; text-align: left; }
 .settings-form { display: grid; gap: 8px; min-width: min(80vw, 340px); }
 .settings-form label { font-family: var(--font-display); }
+.settings-form fieldset.provider { display: grid; gap: 6px; }
+.settings-form .check { font-family: var(--font-body); font-size: .95rem; line-height: 1.45; }
+.settings-form .check input { accent-color: var(--pink); }
+#gemini-fields { display: grid; gap: 8px; }
 .settings-form .notes { margin: 0; padding-left: 1.1em; }
 .settings-form details { margin-top: 4px; }
 .settings-form summary { cursor: pointer; margin-bottom: 6px; }

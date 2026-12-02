@@ -33,6 +33,24 @@ function setGeminiModel(model) {
   } catch { /* 무시 */ }
 }
 
+/* ---------- 그림 서비스 선택 ---------- */
+// 'gemini' = Gemini(API 키 필요) / 'free' = Pollinations(키 필요 없음, 무료)
+const PROVIDER_STORAGE = 'baby-storybook.provider';
+
+function getImageProvider() {
+  let saved = '';
+  try { saved = localStorage.getItem(PROVIDER_STORAGE) || ''; } catch { /* 무시 */ }
+  if (saved === 'gemini' || saved === 'free') return saved;
+  return getGeminiKey() ? 'gemini' : 'free'; // 고른 적이 없으면: 키가 있으면 Gemini, 없으면 무료
+}
+function setImageProvider(provider) {
+  try { localStorage.setItem(PROVIDER_STORAGE, provider); } catch { /* 무시 */ }
+}
+// 지금 설정으로 그림을 만들 준비가 됐는지
+function isIllustrationReady() {
+  return getImageProvider() === 'free' || !!getGeminiKey();
+}
+
 /* ---------- 이미지 도우미 ---------- */
 
 // 사진을 가로세로 최대 maxSize px 의 JPEG 로 줄입니다. (저장 공간·전송량 절약)
@@ -79,7 +97,7 @@ class GeminiError extends Error {
 
 function friendlyError(err) {
   const base = friendlyBase(err);
-  return err.detail ? `${base} (Google 응답: ${err.detail})` : base;
+  return err.detail ? `${base} (서비스 응답: ${err.detail})` : base;
 }
 function friendlyBase(err) {
   if (err.kind === 'quota' && err.permanent) {
@@ -252,7 +270,11 @@ async function postJson(url, body, signal) {
 
 // 그림 한 장을 만듭니다. refs: 참고 이미지(Blob) 목록. → JPEG Blob
 // 한도(429)나 서버 오류는 잠깐 쉬었다가 최대 2번 다시 시도해요.
-async function generateIllustration({ prompt, refs = [], signal }) {
+async function generateIllustration(options) {
+  return getImageProvider() === 'free' ? generateFreeIllustration(options) : generateGeminiIllustration(options);
+}
+
+async function generateGeminiIllustration({ prompt, refs = [], signal }) {
   if (!getGeminiKey()) throw new GeminiError('auth', 'API 키 없음');
   const model = getGeminiModel();
   const refData = await Promise.all(refs.map(async (b) => ({ mime: b.type || 'image/jpeg', data: await blobToBase64(b) })));
@@ -294,4 +316,71 @@ async function generateIllustration({ prompt, refs = [], signal }) {
     }
   }
   throw lastError;
+}
+
+
+/* ---------- 무료 서비스 (Pollinations) ---------- */
+// 키 없이 주소만으로 그림을 돌려주는 무료 서비스예요. 대신 이런 점이 있어요:
+//  - 익명 사용은 15초에 1장 정도로 제한돼서 한 장씩 천천히 만들어요.
+//  - 가끔 느리거나 멈춰요. 아기 사진을 참고할 수는 없어요.
+//  - 그림 주문서(글)가 이 서비스로 전송돼요. 아기 이름은 "아기"로 바꿔서 보내요.
+const FREE_BASE = 'https://image.pollinations.ai/prompt/';
+const FREE_GAP_MS = 16000; // 요청과 요청 사이 간격
+let lastFreeCallAt = 0;
+
+// 무료 서비스용 짧은 그림 주문서 (주소에 들어가니까 짧게 줄여요)
+function freePrompt(book, index) {
+  const hideName = (text) => text.split(book.babyName).join('아기'); // 이름은 외부로 보내지 않아요.
+  const style = "soft pastel watercolor children's picture book illustration, cute baby character, " +
+    'gentle rounded shapes, warm cozy colors, no text, no letters, no watermark';
+  if (index === 0) {
+    return `${style}, book cover, ${getTheme(book.themeId).label} theme, a happy baby with cheerful motifs`;
+  }
+  const page = book.pages[index - 1];
+  return `${style}, ${hideName(page.scene)}. ${hideName(page.text)}`.slice(0, 700);
+}
+
+// 주소로 그림을 한 번 불러와 봅니다. (fetch 가 막힐 때 <img> 로 확인하는 용도)
+function loadImageOnce(url, signal) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    signal?.addEventListener('abort', () => reject(new DOMException('중단', 'AbortError')), { once: true });
+    img.onload = () => resolve();
+    img.onerror = () => reject(new GeminiError('network', '이미지 로드 실패', '무료 서비스에 연결하지 못했어요'));
+    img.src = url;
+  });
+}
+
+// 그림 한 장 → JPEG Blob. (브라우저가 이미지를 직접 받을 수 없을 때는 이미지 주소(글자)를 돌려줘요.)
+async function generateFreeIllustration({ prompt, signal }) {
+  // 요청 간격 지키기
+  const wait = lastFreeCallAt + FREE_GAP_MS - Date.now();
+  if (wait > 0) await sleep(wait, signal);
+  lastFreeCallAt = Date.now();
+
+  const seed = Math.floor(Math.random() * 1e9);
+  const url = `${FREE_BASE}${encodeURIComponent(prompt)}?width=1024&height=1024&model=flux&nologo=true&seed=${seed}`;
+
+  for (let attempt = 0; attempt < 3; attempt++) {
+    let response;
+    try {
+      response = await fetch(url, { signal });
+    } catch (err) {
+      if (err.name === 'AbortError') throw err;
+      // 브라우저 보안(CORS) 때문에 fetch 가 막혀도 <img> 는 보여줄 수 있어요. 주소만 저장합니다.
+      await loadImageOnce(url, signal);
+      return url;
+    }
+    if (response.ok) {
+      const blob = await response.blob();
+      if (!blob.type.startsWith('image/')) throw new GeminiError('blocked', '그림 아님', `이미지가 아닌 응답: ${blob.type || '알 수 없음'}`);
+      return shrinkPhoto(blob, 1024);
+    }
+    const error = errorFromResponse(response.status, await response.text().catch(() => ''));
+    error.permanent = false; // 무료 서비스의 429 는 잠깐 쉬면 풀려요.
+    const retryable = error.kind === 'quota' || error.kind === 'server';
+    if (!retryable || attempt === 2) throw error;
+    await sleep(FREE_GAP_MS * (attempt + 1), signal);
+    lastFreeCallAt = Date.now();
+  }
 }
