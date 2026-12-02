@@ -7,8 +7,8 @@
  *   #/book/3    → 3번 책 읽기
  */
 
-// 화면 설정창 아래에 표시돼요. 예전 파일이 캐시에 남아 있는지 확인할 때 쓰세요. (index.html 의 ?v7 와 맞춰요)
-const APP_VERSION = 'v7';
+// 화면 설정창 아래에 표시돼요. 예전 파일이 캐시에 남아 있는지 확인할 때 쓰세요. (index.html 의 ?v9 와 맞춰요)
+const APP_VERSION = 'v9';
 
 const app = document.getElementById('app');
 const REDUCED_MOTION = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -87,22 +87,48 @@ function confirmDelete(title) {
 // 그림 설정 창을 엽니다. 창이 닫히면(저장/취소/지우기 무엇이든) onDone 을 호출해요.
 function openSettings(onDone) {
   const dialog = document.getElementById('settings-dialog');
-  const keyInput = document.getElementById('gemini-key');
-  const modelInput = document.getElementById('gemini-model');
-  const geminiFields = document.getElementById('gemini-fields');
+  const keyInput = document.getElementById('muse-key');
+  const modelInput = document.getElementById('muse-model');
+  const museFields = document.getElementById('muse-fields');
   const radios = [...dialog.querySelectorAll('input[name=provider]')];
-  const testBtn = document.getElementById('gemini-test');
-  const testResult = document.getElementById('gemini-test-result');
+  const testBtn = document.getElementById('muse-test');
+  const testResult = document.getElementById('muse-test-result');
 
-  keyInput.value = getGeminiKey();
-  modelInput.value = getGeminiModel();
+  const ttsFields = document.getElementById('tts-fields');
+  const ttsVoice = document.getElementById('tts-voice');
+  const ttsRate = document.getElementById('tts-rate');
+  const ttsTest = document.getElementById('tts-test');
+  const ttsNote = document.getElementById('tts-note');
+
+  // 한국어 음성 목록을 채웁니다. (기기에 따라 조금 늦게 불러와져서 voiceschanged 때 다시 채워요.)
+  const fillVoices = () => {
+    const voices = getKoVoices();
+    ttsVoice.replaceChildren(el('option', { value: '' }, '자동'), ...voices.map((v) => el('option', { value: v.name }, v.name)));
+    ttsVoice.value = getTtsVoiceName();
+    if (ttsVoice.value !== getTtsVoiceName()) ttsVoice.value = '';
+    ttsNote.textContent = voices.length ? '' : '이 기기에서 한국어 음성을 찾지 못했어요. 기기 설정에서 한국어 음성을 설치하면 들려요.';
+  };
+  if (!ttsSupported) {
+    ttsFields.hidden = true;
+  } else {
+    fillVoices();
+    speechSynthesis.addEventListener('voiceschanged', fillVoices);
+    ttsRate.value = [...ttsRate.options].reduce((best, o) => (Math.abs(o.value - getTtsRate()) < Math.abs(best - getTtsRate()) ? o.value : best), ttsRate.options[0].value);
+    ttsTest.onclick = () => {
+      setTtsVoiceName(ttsVoice.value); setTtsRate(parseFloat(ttsRate.value)); // 미리 듣기에 바로 적용 (취소해도 되돌리지 않아요)
+      speakText('안녕, 아가야. 오늘도 동화책을 같이 읽어 볼까?');
+    };
+  }
+
+  keyInput.value = getMuseKey();
+  modelInput.value = getMuseModel();
   testResult.textContent = '';
   document.getElementById('app-version').textContent = `앱 버전 ${APP_VERSION}`;
 
-  // 지금 선택된 그림 서비스를 표시하고, Gemini 칸은 Gemini 일 때만 보여줘요.
+  // 지금 선택된 그림 서비스를 표시하고, API 키 칸은 Muse 일 때만 보여줘요.
   const showProvider = () => {
     const chosen = radios.find((r) => r.checked)?.value;
-    geminiFields.hidden = chosen !== 'gemini';
+    museFields.hidden = chosen !== 'muse';
   };
   radios.forEach((r) => { r.checked = r.value === getImageProvider(); r.onchange = showProvider; });
   showProvider();
@@ -111,11 +137,11 @@ function openSettings(onDone) {
   testBtn.onclick = async () => {
     testBtn.disabled = true;
     testResult.textContent = '확인하는 중…';
-    const saveModel = getGeminiModel();
-    setGeminiModel(modelInput.value.trim()); // 입력한 모델 이름으로 확인해 봅니다.
-    const result = await testGeminiKey(keyInput.value.trim());
-    setGeminiModel(saveModel);
-    const notSaved = result.ok && keyInput.value.trim() !== getGeminiKey();
+    const saveModel = getMuseModel();
+    setMuseModel(modelInput.value.trim()); // 입력한 모델 이름으로 확인해 봅니다.
+    const result = await testMuseKey(keyInput.value.trim());
+    setMuseModel(saveModel);
+    const notSaved = result.ok && keyInput.value.trim() !== getMuseKey();
     testResult.textContent = (result.ok ? '✅ ' : '❌ ') + result.message + (notSaved ? ' 아래 “저장”을 눌러야 적용돼요!' : '');
     testBtn.disabled = false;
   };
@@ -124,13 +150,15 @@ function openSettings(onDone) {
     if (dialog.returnValue === 'save') {
       const chosen = radios.find((r) => r.checked)?.value || 'free';
       setImageProvider(chosen);
-      setGeminiKey(keyInput.value.trim());
-      setGeminiModel(modelInput.value.trim());
+      setMuseKey(keyInput.value.trim());
+      setMuseModel(modelInput.value.trim());
+      if (ttsSupported) { setTtsVoiceName(ttsVoice.value); setTtsRate(parseFloat(ttsRate.value)); }
       toast('저장했어요.');
     } else if (dialog.returnValue === 'clear') {
-      setGeminiKey('');
+      setMuseKey('');
       toast('API 키를 지웠어요.');
     }
+    if (ttsSupported) { stopSpeaking(); speechSynthesis.removeEventListener('voiceschanged', fillVoices); }
     keyInput.value = ''; // 키가 화면에 남아 있지 않게 비웁니다.
     testResult.textContent = '';
     if (onDone) onDone();
@@ -144,7 +172,7 @@ function askIllustOptions(hasPhoto) {
   const dialog = document.getElementById('illust-dialog');
   const check = document.getElementById('illust-usephoto');
   check.checked = false;
-  const canUsePhoto = hasPhoto && getImageProvider() === 'gemini'; // 무료 서비스는 사진을 참고하지 못해요.
+  const canUsePhoto = hasPhoto && getImageProvider() === 'muse'; // 무료 서비스는 사진을 참고하지 못해요.
   document.getElementById('illust-photo-label').hidden = !canUsePhoto;
   document.getElementById('illust-photo-note').hidden = !canUsePhoto;
   return new Promise((resolve) => {
@@ -169,7 +197,7 @@ async function renderLibrary() {
   const header = el('header', { class: 'topbar' },
     el('h1', {}, '우리 아기 동화책'),
     books.length > 0 && el('a', { class: 'btn btn-primary', href: '#/new' }, '＋ 새 동화책'),
-    el('button', { class: 'icon-btn', 'aria-label': '그림 설정', title: '그림 설정', onclick: () => openSettings() }, '⚙'),
+    el('button', { class: 'icon-btn', 'aria-label': '설정', title: '설정', onclick: () => openSettings() }, '⚙'),
   );
 
   let body;
@@ -259,7 +287,7 @@ function renderCreate() {
   const aiCheck = el('input', { type: 'checkbox', id: 'ai-on', onchange: () => syncAi() });
   const aiPhoto = el('input', { type: 'checkbox', id: 'ai-photo' });
   const aiPhotoLabel = el('label', { class: 'check' }, aiPhoto, '아기 사진을 참고해서 그리기');
-  const aiNote = el('p', { class: 'hint' }, '참고하면 아기 사진이 Google로 전송돼요. 무료 요금제에서는 입력 내용이 서비스 개선에 쓰일 수 있으니 Google 약관을 확인해 주세요.');
+  const aiNote = el('p', { class: 'hint' }, '참고하면 아기 사진이 Meta(api.meta.ai)로 전송돼요. 데이터 사용 방식은 Meta 약관을 확인해 주세요.');
   const keyLine = el('p', { class: 'hint' });
   const keyBtn = el('button', { class: 'link-btn', type: 'button', onclick: () => openSettings(syncAi) }, '그림 설정');
   function syncAi() {
@@ -268,7 +296,7 @@ function renderCreate() {
     aiCheck.disabled = !ready;
     if (!ready) aiCheck.checked = false;
     keyLine.textContent = free ? '무료 서비스(Pollinations)로 그려요. 한 장에 15~30초쯤 걸려요.'
-      : ready ? 'Gemini API 키가 저장돼 있어요.' : '그림을 만들려면 Gemini API 키를 넣거나 무료 서비스를 골라 주세요.';
+      : ready ? 'Meta Muse API 키가 저장돼 있어요.' : '그림을 만들려면 Meta Muse API 키를 넣거나 무료 서비스를 골라 주세요.';
     keyBtn.textContent = '그림 설정';
     aiPhotoLabel.hidden = aiNote.hidden = !(aiCheck.checked && photoBlob && !free);
   }
@@ -322,7 +350,7 @@ function renderCreate() {
         createdAt: Date.now(), photo: photoBlob, pages: story.pages,
         images: new Array(story.pages.length + 1).fill(null), // 삽화 칸 (0 = 표지)
       };
-      if (useAi) newBook.illust = { usePhoto: aiPhoto.checked && !!photoBlob && getImageProvider() === 'gemini' };
+      if (useAi) newBook.illust = { usePhoto: aiPhoto.checked && !!photoBlob && getImageProvider() === 'muse' };
       const id = await addBook(newBook);
       if (useAi) pendingIllustStart = id; // 읽기 화면이 열리면 그림 만들기를 바로 시작해요.
       location.hash = `#/book/${id}`;
@@ -449,7 +477,7 @@ async function renderReader(id) {
     running = controller;
     cleanupFns.push(() => controller.abort()); // 화면을 떠나면 멈춥니다. (만든 그림은 이미 저장돼 있어요.)
     const provider = getImageProvider();
-    const usePhoto = provider === 'gemini' && !!(illust && illust.usePhoto && book.photo);
+    const usePhoto = provider === 'muse' && !!(illust && illust.usePhoto && book.photo);
     let made = 0;
     let failed = 0;
     let reason = '';
@@ -461,8 +489,8 @@ async function renderReader(id) {
       frames[i].classList.add('busy');
       try {
         const refs = usePhoto ? [book.photo] : [];
-        // 표지 그림(파일)이 있으면 다른 쪽의 참고 그림으로 씁니다. (Gemini 만, 주소로만 저장된 그림은 제외)
-        const coverRef = provider === 'gemini' && i !== 0 && images[0] && typeof images[0] !== 'string' ? images[0] : null;
+        // 표지 그림(파일)이 있으면 다른 쪽의 참고 그림으로 씁니다. (Muse 만, 주소로만 저장된 그림은 제외)
+        const coverRef = provider === 'muse' && i !== 0 && images[0] && typeof images[0] !== 'string' ? images[0] : null;
         if (coverRef) refs.push(coverRef);
         const prompt = provider === 'free' ? freePrompt(book, i)
           : i === 0 ? coverPrompt(book, usePhoto) : pagePrompt(book, i - 1, usePhoto, !!coverRef);
@@ -523,8 +551,50 @@ async function renderReader(id) {
     prevBtn.disabled = i <= 0;
     nextBtn.disabled = i >= total - 1;
   }
+
+  /* --- 읽어주기 (음성 낭독) --- */
+  // 현재 쪽부터 끝까지 한 쪽씩 읽으며 자동으로 넘어가요. 읽는 중에 직접 넘기면 그 쪽부터 다시 읽어요.
+  let reading = false;     // 읽어주기 켜짐
+  let readingIndex = -1;   // 지금 읽고 있는 쪽
+  let readSettleTimer = null;
+  const readBtn = el('button', { class: 'icon-btn', 'aria-label': '읽어주기', title: '읽어주기', hidden: !ttsSupported, onclick: () => (reading ? stopReading() : startReading(current())) }, '🔊');
+  const textOf = (i) => (i === 0 ? `${book.title}. ${book.babyName}, ${book.ageText}.` : book.pages[i - 1].text);
+
+  function setReading(on) {
+    reading = on;
+    readBtn.textContent = on ? '⏹' : '🔊';
+    readBtn.setAttribute('aria-label', on ? '읽어주기 멈추기' : '읽어주기');
+    readBtn.title = readBtn.getAttribute('aria-label');
+  }
+  function stopReading() {
+    clearTimeout(readSettleTimer);
+    stopSpeaking();
+    setReading(false);
+    readingIndex = -1;
+  }
+  function startReading(i) {
+    if (!ttsSupported) return;
+    if (!getKoVoices().length && speechSynthesis.getVoices().length) toast('한국어 음성이 없으면 소리가 어색하거나 안 들릴 수 있어요. ⚙ 설정을 확인해 주세요.', 4500);
+    setReading(true);
+    readingIndex = i;
+    if (current() !== i) goTo(i);
+    speakText(textOf(i), {
+      onend: () => {
+        if (!reading || readingIndex !== i) return;
+        if (i >= total - 1) { stopReading(); return; } // 마지막 쪽까지 읽었어요.
+        setTimeout(() => { if (reading && readingIndex === i) startReading(i + 1); }, 700); // 쪽 사이에 잠깐 쉬어요.
+      },
+      onerror: () => { stopReading(); toast('읽어주지 못했어요. 기기의 음성 설정을 확인해 주세요.'); },
+    });
+  }
+  cleanupFns.push(() => { reading = false; stopSpeaking(); clearTimeout(readSettleTimer); }); // 화면을 떠나면 멈춰요.
+
   let ticking = false;
   track.addEventListener('scroll', () => {
+    if (reading) { // 직접 넘겼다면, 스크롤이 멈춘 뒤 그 쪽부터 다시 읽어요.
+      clearTimeout(readSettleTimer);
+      readSettleTimer = setTimeout(() => { if (reading && current() !== readingIndex) startReading(current()); }, 350);
+    }
     if (ticking) return;
     ticking = true;
     requestAnimationFrame(() => { ticking = false; updateNav(); });
@@ -550,6 +620,7 @@ async function renderReader(id) {
     el('header', { class: 'topbar' },
       el('a', { class: 'icon-btn', href: '#/', 'aria-label': '뒤로' }, '←'),
       el('h2', {}, book.title),
+      readBtn,
       el('button', { class: 'icon-btn', 'aria-label': 'AI 그림 만들기', title: 'AI 그림 만들기', onclick: onPaintClick }, '🎨'),
       el('button', { class: 'icon-btn', 'aria-label': '공유하기', title: '공유하기', onclick: () => shareBook(book, images[0] || book.photo) }, '⤴'),
     ),

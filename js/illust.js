@@ -1,54 +1,60 @@
 /*
- * gemini.js — Gemini(나노 바나나) 이미지 모델로 동화 삽화 만들기
+ * illust.js — Meta Muse Image 모델(또는 무료 Pollinations)로 동화 삽화 만들기
  *
  * 이 사이트에는 서버가 없어서, 사용자가 직접 넣은 API 키를 브라우저(localStorage)에만
- * 저장하고, 브라우저가 Google 서버로 바로 요청을 보냅니다.
+ * 저장하고, 브라우저가 Meta Model API(api.meta.ai)로 바로 요청을 보냅니다.
  * ⚠️ API 키를 코드나 GitHub 저장소에 절대 적지 마세요. (공개 저장소에 올리면 누구나 쓸 수 있게 돼요.)
  */
 
-const GEMINI_KEY_STORAGE = 'baby-storybook.geminiKey';
-const GEMINI_MODEL_STORAGE = 'baby-storybook.geminiModel';
-// 모델 이름은 Google 이 바꾸는 일이 많아서, 설정 화면에서 직접 고칠 수 있게 해 뒀어요.
-const GEMINI_DEFAULT_MODEL = 'gemini-nano-banana-2.1';
-const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta';
+const MUSE_KEY_STORAGE = 'baby-storybook.museKey';
+const MUSE_MODEL_STORAGE = 'baby-storybook.museModel';
+const MUSE_DEFAULT_MODEL = 'muse-image-1.0';
+const MUSE_BASE = 'https://api.meta.ai/v1'; // OpenAI Images API 와 같은 모양의 주소예요.
+
+// 예전 버전(Gemini)에 저장돼 있던 키와 설정은 이 브라우저에서 지웁니다.
+try {
+  localStorage.removeItem('baby-storybook.geminiKey');
+  localStorage.removeItem('baby-storybook.geminiModel');
+  if (localStorage.getItem('baby-storybook.provider') === 'gemini') localStorage.removeItem('baby-storybook.provider');
+} catch { /* 저장 공간을 못 쓰는 브라우저면 무시 */ }
 
 /* ---------- 키와 모델 이름 저장 ---------- */
 
-function getGeminiKey() {
-  try { return localStorage.getItem(GEMINI_KEY_STORAGE) || ''; } catch { return ''; }
+function getMuseKey() {
+  try { return localStorage.getItem(MUSE_KEY_STORAGE) || ''; } catch { return ''; }
 }
-function setGeminiKey(key) {
+function setMuseKey(key) {
   try {
-    if (key) localStorage.setItem(GEMINI_KEY_STORAGE, key);
-    else localStorage.removeItem(GEMINI_KEY_STORAGE);
+    if (key) localStorage.setItem(MUSE_KEY_STORAGE, key);
+    else localStorage.removeItem(MUSE_KEY_STORAGE);
   } catch { /* 저장 공간을 못 쓰는 브라우저면 무시 */ }
 }
-function getGeminiModel() {
-  try { return localStorage.getItem(GEMINI_MODEL_STORAGE) || GEMINI_DEFAULT_MODEL; } catch { return GEMINI_DEFAULT_MODEL; }
+function getMuseModel() {
+  try { return localStorage.getItem(MUSE_MODEL_STORAGE) || MUSE_DEFAULT_MODEL; } catch { return MUSE_DEFAULT_MODEL; }
 }
-function setGeminiModel(model) {
+function setMuseModel(model) {
   try {
-    if (model && model !== GEMINI_DEFAULT_MODEL) localStorage.setItem(GEMINI_MODEL_STORAGE, model);
-    else localStorage.removeItem(GEMINI_MODEL_STORAGE);
+    if (model && model !== MUSE_DEFAULT_MODEL) localStorage.setItem(MUSE_MODEL_STORAGE, model);
+    else localStorage.removeItem(MUSE_MODEL_STORAGE);
   } catch { /* 무시 */ }
 }
 
 /* ---------- 그림 서비스 선택 ---------- */
-// 'gemini' = Gemini(API 키 필요) / 'free' = Pollinations(키 필요 없음, 무료)
+// 'muse' = Meta Muse Image(API 키 필요) / 'free' = Pollinations(키 필요 없음, 무료)
 const PROVIDER_STORAGE = 'baby-storybook.provider';
 
 function getImageProvider() {
   let saved = '';
   try { saved = localStorage.getItem(PROVIDER_STORAGE) || ''; } catch { /* 무시 */ }
-  if (saved === 'gemini' || saved === 'free') return saved;
-  return getGeminiKey() ? 'gemini' : 'free'; // 고른 적이 없으면: 키가 있으면 Gemini, 없으면 무료
+  if (saved === 'muse' || saved === 'free') return saved;
+  return getMuseKey() ? 'muse' : 'free'; // 고른 적이 없으면: 키가 있으면 Muse, 없으면 무료
 }
 function setImageProvider(provider) {
   try { localStorage.setItem(PROVIDER_STORAGE, provider); } catch { /* 무시 */ }
 }
 // 지금 설정으로 그림을 만들 준비가 됐는지
 function isIllustrationReady() {
-  return getImageProvider() === 'free' || !!getGeminiKey();
+  return getImageProvider() === 'free' || !!getMuseKey();
 }
 
 /* ---------- 이미지 도우미 ---------- */
@@ -85,9 +91,9 @@ function base64ToBlob(base64, mime) {
 
 /* ---------- 오류 ---------- */
 
-// kind: 'auth'(키 문제) | 'quota'(요청 한도) | 'server'(Google 쪽 문제) | 'blocked'(그림이 안 나옴) | 'network' | 'other'
-// detail: Google 이 보내 준 실제 오류 문장 (원인을 찾을 때 가장 중요해요)
-class GeminiError extends Error {
+// kind: 'auth'(키 문제) | 'quota'(요청 한도·크레딧) | 'server'(서비스 쪽 문제) | 'blocked'(그림이 안 나옴) | 'network' | 'other'
+// detail: 서비스가 보내 준 실제 오류 문장 (원인을 찾을 때 가장 중요해요)
+class MuseError extends Error {
   constructor(kind, message, detail = '') {
     super(message);
     this.kind = kind;
@@ -101,14 +107,14 @@ function friendlyError(err) {
 }
 function friendlyBase(err) {
   if (err.kind === 'quota' && err.permanent) {
-    return '이 모델은 지금 요금제로는 쓸 수 없거나 오늘 분량을 다 썼어요. Google AI Studio에서 결제(유료 등급)를 켜거나, ⚙ → 고급에서 다른 모델 이름을 시도해 보세요.';
+    return '크레딧이 부족하거나 결제 설정이 필요한 것 같아요. dev.meta.ai 에서 사용량과 결제 상태를 확인해 주세요.';
   }
   switch (err.kind) {
     case 'auth': return 'API 키를 확인해 주세요. 키가 틀렸거나 사용할 수 없는 상태예요.';
-    case 'quota': return '요청이 너무 많거나 무료 사용량을 다 썼어요. 잠시 뒤에 이어서 만들어 보세요.';
-    case 'server': return 'Google 서버가 바빠요. 잠시 뒤에 다시 시도해 주세요.';
+    case 'quota': return '요청이 너무 많아요. 잠시 뒤에 이어서 만들어 보세요.';
+    case 'server': return '그림 서버가 바빠요. 잠시 뒤에 다시 시도해 주세요.';
     case 'blocked': return '이 장면은 그림이 만들어지지 않았어요. 다시 그리기를 눌러 보세요.';
-    case 'network': return '인터넷 연결을 확인해 주세요.';
+    case 'network': return '서비스에 연결하지 못했어요. 인터넷 연결이나 광고 차단 확장 프로그램, 브라우저 보안(CORS) 설정을 확인해 주세요.';
     default: return '그림을 만들지 못했어요. 다시 시도해 주세요.';
   }
 }
@@ -165,149 +171,104 @@ const sleep = (ms, signal) => new Promise((resolve, reject) => {
   signal?.addEventListener('abort', () => { clearTimeout(timer); reject(new DOMException('중단', 'AbortError')); }, { once: true });
 });
 
-// 응답 JSON 안에서 그림 데이터를 찾습니다.
-// 응답 모양이 API 버전마다 조금 달라서, 구조를 훑으며 "마지막 그림"을 고릅니다.
-// ('thought'(생각 중 임시 그림)는 건너뜁니다.)
-function findImageInResponse(json) {
-  const found = [];
-  const walk = (node) => {
-    if (!node || typeof node !== 'object') return;
-    if (Array.isArray(node)) { node.forEach(walk); return; }
-    if (node.type === 'thought' || node.thought === true) return;
-    if (node.type === 'image' && typeof node.data === 'string' && node.data.length > 100) {
-      found.push({ data: node.data, mime: node.mime_type || 'image/png' });
-    }
-    const inline = node.inlineData || node.inline_data;
-    if (inline && typeof inline.data === 'string' && inline.data.length > 100) {
-      found.push({ data: inline.data, mime: inline.mimeType || inline.mime_type || 'image/png' });
-    }
-    Object.values(node).forEach(walk);
-  };
-  walk(json);
-  return found.length ? found[found.length - 1] : null;
-}
-
 // HTTP 상태 코드를 알기 쉬운 오류로 바꿉니다.
 function errorFromResponse(status, bodyText) {
   const text = bodyText || '';
-  const lower = text.toLowerCase();
-  // Google 오류 JSON 에서 사람이 읽을 문장만 꺼냅니다. (키 자체는 들어 있지 않아요.)
+  // 오류 JSON 에서 사람이 읽을 문장만 꺼냅니다. (키 자체는 들어 있지 않아요.)
   let detail = '';
-  try { detail = JSON.parse(text).error.message || ''; } catch { detail = text; }
+  try { const j = JSON.parse(text); detail = (j.error && (j.error.message || j.error)) || j.message || ''; } catch { detail = text; }
+  if (typeof detail !== 'string') detail = JSON.stringify(detail);
   detail = `${status} ${detail}`.replace(/\s+/g, ' ').trim().slice(0, 220);
-  if (status === 401 || status === 403 || lower.includes('api key not valid') || lower.includes('api_key_invalid')) {
-    return new GeminiError('auth', 'API 키 오류', detail);
-  }
-  if (status === 429) {
-    const err = new GeminiError('quota', '요청 한도 초과', detail);
-    // "limit: 0"(이 요금제로는 못 씀)이나 "per day"(오늘 분량 소진)는 잠깐 기다려도 해결되지 않아요.
-    err.permanent = /limit:\s*0\b|per day|PerDay/i.test(text);
+  if (status === 401 || status === 403) return new MuseError('auth', 'API 키 오류', detail);
+  if (status === 402 || status === 429) {
+    const err = new MuseError('quota', '요청 한도 초과', detail);
+    // 크레딧·결제 문제는 잠깐 기다려도 해결되지 않아요.
+    err.permanent = status === 402 || /credit|balance|billing|payment|insufficient|quota exceeded/i.test(text);
     return err;
   }
-  if (status >= 500) return new GeminiError('server', `서버 오류 ${status}`, detail);
-  return new GeminiError('other', `요청 실패 ${status}`, detail);
+  if (status >= 500) return new MuseError('server', `서버 오류 ${status}`, detail);
+  return new MuseError('other', `요청 실패 ${status}`, detail);
 }
 
-// 응답 안의 글자(모델이 한 말)를 모아 돌려줍니다. 그림이 안 나왔을 때 이유를 알려 줘요.
-function findTextInResponse(json) {
-  const texts = [];
-  const walk = (node) => {
-    if (!node || typeof node !== 'object') return;
-    if (Array.isArray(node)) { node.forEach(walk); return; }
-    if (node.type === 'thought' || node.thought === true) return;
-    if (typeof node.text === 'string' && (node.type === 'text' || node.type === undefined)) texts.push(node.text);
-    Object.values(node).forEach(walk);
-  };
-  walk(json);
-  return texts.join(' ').replace(/\s+/g, ' ').trim().slice(0, 220);
-}
-
-// 응답의 모양만 짧게 보여 줍니다. (긴 글자는 길이만 표시해서 그림 데이터가 화면을 채우지 않아요.)
-function describeShape(json) {
-  try {
-    return JSON.stringify(json, (k, v) => (typeof v === 'string' && v.length > 40 ? `<${v.length}자>` : v)).slice(0, 300);
-  } catch { return ''; }
-}
-
-// 설정 화면의 "키 테스트": 모델 목록을 불러와 보며 키가 유효한지 확인합니다. (그림은 만들지 않아서 비용이 거의 없어요.)
-async function testGeminiKey(key) {
+// 설정 화면의 "키 테스트": 모델 목록을 불러와 보며 키가 유효한지 확인합니다. (그림은 만들지 않아서 비용이 없어요.)
+async function testMuseKey(key) {
   if (!key) return { ok: false, message: '키를 먼저 입력해 주세요.' };
   let response;
   try {
-    response = await fetch(`${GEMINI_BASE}/models?pageSize=200`, { headers: { 'x-goog-api-key': key } });
+    response = await fetch(`${MUSE_BASE}/models`, { headers: { Authorization: `Bearer ${key}` } });
   } catch {
-    return { ok: false, message: 'Google에 연결하지 못했어요. 인터넷 연결이나 광고 차단 확장 프로그램을 확인해 주세요.' };
+    return { ok: false, message: friendlyBase(new MuseError('network', '')) };
   }
   const text = await response.text();
-  if (!response.ok) return { ok: false, message: friendlyError(errorFromResponse(response.status, text)) };
-  let names = [];
-  try { names = (JSON.parse(text).models || []).map((m) => String(m.name || '').replace(/^models\//, '')); } catch { /* 목록을 못 읽어도 키는 정상 */ }
-  const model = getGeminiModel();
-  const candidates = names.filter((n) => /image|banana/i.test(n)).slice(0, 6);
-  let message = '키는 정상이에요.';
-  if (names.includes(model)) message += ` 모델 "${model}"도 확인됐어요.`;
-  else if (candidates.length) message += ` 다만 목록에 "${model}"이 없어요(그래도 동작할 수는 있어요). 이미지 모델 후보: ${candidates.join(', ')}`;
-  return { ok: true, message };
+  if (response.status === 401 || response.status === 403) return { ok: false, message: friendlyError(errorFromResponse(response.status, text)) };
+  if (response.ok) return { ok: true, message: '키는 정상이에요.' };
+  // 목록 주소가 없는 경우 등: 서비스에는 연결됐고 키도 거절되지 않았지만, 그림을 만들어 봐야 확실해요.
+  return { ok: true, message: '서비스에 연결됐어요. 키가 그림을 만들 수 있는지는 실제로 한 장 만들어 봐야 확실해요.' };
 }
 
-async function postJson(url, body, signal) {
+// 응답에서 그림 한 장을 Blob 으로 꺼냅니다. (b64_json 이 기본이고, 주소(url)로 올 때도 처리해요.)
+async function imageFromResponse(json, signal) {
+  const item = json && Array.isArray(json.data) ? json.data[0] : null;
+  if (item && typeof item.b64_json === 'string' && item.b64_json.length > 100) return base64ToBlob(item.b64_json, 'image/webp');
+  if (item && typeof item.url === 'string') {
+    const res = await fetch(item.url, { signal });
+    if (res.ok) return res.blob();
+  }
+  return null;
+}
+
+async function museRequest(path, init, signal) {
   let response;
   try {
-    response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': getGeminiKey() },
-      body: JSON.stringify(body),
+    response = await fetch(`${MUSE_BASE}${path}`, {
+      ...init,
+      headers: { ...(init.headers || {}), Authorization: `Bearer ${getMuseKey()}` },
       signal,
     });
   } catch (err) {
     if (err.name === 'AbortError') throw err;
-    throw new GeminiError('network', '네트워크 오류');
+    throw new MuseError('network', '네트워크 오류');
   }
   const text = await response.text();
-  if (!response.ok) return { ok: false, status: response.status, text };
-  try { return { ok: true, status: response.status, json: JSON.parse(text) }; } catch { throw new GeminiError('other', '응답을 읽지 못했어요'); }
+  if (!response.ok) throw errorFromResponse(response.status, text);
+  try { return JSON.parse(text); } catch { throw new MuseError('other', '응답을 읽지 못했어요'); }
 }
 
 // 그림 한 장을 만듭니다. refs: 참고 이미지(Blob) 목록. → JPEG Blob
 // 한도(429)나 서버 오류는 잠깐 쉬었다가 최대 2번 다시 시도해요.
 async function generateIllustration(options) {
-  return getImageProvider() === 'free' ? generateFreeIllustration(options) : generateGeminiIllustration(options);
+  return getImageProvider() === 'free' ? generateFreeIllustration(options) : generateMuseIllustration(options);
 }
 
-async function generateGeminiIllustration({ prompt, refs = [], signal }) {
-  if (!getGeminiKey()) throw new GeminiError('auth', 'API 키 없음');
-  const model = getGeminiModel();
-  const refData = await Promise.all(refs.map(async (b) => ({ mime: b.type || 'image/jpeg', data: await blobToBase64(b) })));
-
-  // 1순위: 현재 문서의 Interactions API
-  const interactionBody = {
-    model,
-    input: [
-      { type: 'text', text: prompt },
-      ...refData.map((r) => ({ type: 'image', mime_type: r.mime, data: r.data })),
-    ],
-    response_format: { type: 'image', aspect_ratio: '1:1' },
-  };
-  // 2순위: 예전 generateContent API (위 주소가 404 일 때만 사용)
-  const legacyBody = {
-    contents: [{ parts: [{ text: prompt }, ...refData.map((r) => ({ inline_data: { mime_type: r.mime, data: r.data } }))] }],
-    generationConfig: { responseModalities: ['TEXT', 'IMAGE'], imageConfig: { aspectRatio: '1:1' } },
-  };
+async function generateMuseIllustration({ prompt, refs = [], signal }) {
+  if (!getMuseKey()) throw new MuseError('auth', 'API 키 없음');
+  const model = getMuseModel();
 
   let lastError;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      let result = await postJson(`${GEMINI_BASE}/interactions`, interactionBody, signal);
-      if (!result.ok && result.status === 404) {
-        result = await postJson(`${GEMINI_BASE}/models/${encodeURIComponent(model)}:generateContent`, legacyBody, signal);
+      let json;
+      if (refs.length === 0) {
+        // 참고 그림이 없으면: 글만으로 그리기 (/images/generations)
+        json = await museRequest('/images/generations', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model, prompt, n: 1, size: '1024x1024' }),
+        }, signal);
+      } else {
+        // 아기 사진·표지 그림이 있으면: 참고 이미지와 함께 그리기 (/images/edits, 여러 장 가능)
+        // 요청마다 FormData 를 새로 만들어요. (다시 시도할 때 파일이 비어 있지 않게)
+        const form = new FormData();
+        form.append('model', model);
+        form.append('prompt', prompt);
+        form.append('n', '1');
+        form.append('size', '1024x1024');
+        refs.forEach((blob, i) => form.append('image[]', blob, `ref${i + 1}.jpg`));
+        json = await museRequest('/images/edits', { method: 'POST', body: form }, signal);
       }
-      if (!result.ok) throw errorFromResponse(result.status, result.text);
-      const image = findImageInResponse(result.json);
-      if (!image) {
-        // 모델이 한 말이 있으면 그걸, 없으면 응답 구조를 보여 줘서 원인을 찾을 수 있게 합니다.
-        throw new GeminiError('blocked', '그림 없음', findTextInResponse(result.json) || `응답 구조 ${describeShape(result.json)}`);
-      }
-      return await shrinkPhoto(base64ToBlob(image.data, image.mime), 1024);
+      const blob = await imageFromResponse(json, signal);
+      if (!blob) throw new MuseError('blocked', '그림 없음', `응답 구조 ${describeShape(json)}`);
+      return await shrinkPhoto(blob, 1024);
     } catch (err) {
       lastError = err;
       const retryable = (err.kind === 'quota' && !err.permanent) || err.kind === 'server';
@@ -316,6 +277,13 @@ async function generateGeminiIllustration({ prompt, refs = [], signal }) {
     }
   }
   throw lastError;
+}
+
+// 응답의 모양만 짧게 보여 줍니다. (긴 글자는 길이만 표시해서 그림 데이터가 화면을 채우지 않아요.)
+function describeShape(json) {
+  try {
+    return JSON.stringify(json, (k, v) => (typeof v === 'string' && v.length > 40 ? `<${v.length}자>` : v)).slice(0, 300);
+  } catch { return ''; }
 }
 
 
@@ -346,7 +314,7 @@ function loadImageOnce(url, signal) {
     const img = new Image();
     signal?.addEventListener('abort', () => reject(new DOMException('중단', 'AbortError')), { once: true });
     img.onload = () => resolve();
-    img.onerror = () => reject(new GeminiError('network', '이미지 로드 실패', '무료 서비스에 연결하지 못했어요'));
+    img.onerror = () => reject(new MuseError('network', '이미지 로드 실패', '무료 서비스에 연결하지 못했어요'));
     img.src = url;
   });
 }
@@ -373,7 +341,7 @@ async function generateFreeIllustration({ prompt, signal }) {
     }
     if (response.ok) {
       const blob = await response.blob();
-      if (!blob.type.startsWith('image/')) throw new GeminiError('blocked', '그림 아님', `이미지가 아닌 응답: ${blob.type || '알 수 없음'}`);
+      if (!blob.type.startsWith('image/')) throw new MuseError('blocked', '그림 아님', `이미지가 아닌 응답: ${blob.type || '알 수 없음'}`);
       return shrinkPhoto(blob, 1024);
     }
     const error = errorFromResponse(response.status, await response.text().catch(() => ''));

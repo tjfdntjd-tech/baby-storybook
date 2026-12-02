@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Gowun+Dodum&family=Jua&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/style.css?v7">
+  <link rel="stylesheet" href="css/style.css?v9">
 </head>
 <body>
   <!-- 화면은 모두 이 <main> 안에 app.js 가 그려 넣어요. -->
@@ -28,40 +28,52 @@
     </form>
   </dialog>
 
-  <!-- 그림 설정 창 -->
+  <!-- 설정 창 (그림 서비스 · 읽어주기) -->
   <dialog id="settings-dialog">
     <form method="dialog" class="settings-form">
-      <p id="settings-title">그림 설정</p>
+      <p id="settings-title">설정</p>
       <fieldset class="provider">
         <legend class="small">그림 서비스</legend>
         <label class="check"><input type="radio" name="provider" value="free">
           <span>무료 (Pollinations) — 키가 필요 없어요. 한 장에 15~30초쯤 걸리고 가끔 멈춰요. 아기 사진은 참고하지 못하고, 장면 글이 외부 서비스로 전송돼요(아기 이름은 “아기”로 바꿔서 보내요).</span></label>
-        <label class="check"><input type="radio" name="provider" value="gemini">
-          <span>Gemini — API 키가 필요하고 아기 사진을 참고할 수 있어요. 모델에 따라 유료 요금제가 필요할 수 있어요.</span></label>
+        <label class="check"><input type="radio" name="provider" value="muse">
+          <span>Meta Muse Image — Meta Model API 키가 필요하고 아기 사진을 참고할 수 있어요. 그림 한 장에 약 $0.01(요금은 Meta 정책을 확인해 주세요).</span></label>
       </fieldset>
-      <div id="gemini-fields">
-        <p class="muted small">Google AI Studio에서 받은 API 키를 넣어 주세요. <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">키 받기</a></p>
-        <label for="gemini-key">API 키</label>
-        <input type="password" id="gemini-key" autocomplete="off" spellcheck="false" placeholder="AIza…">
-        <button class="btn btn-outline" type="button" id="gemini-test">키 테스트</button>
-        <p class="small" id="gemini-test-result" role="status" aria-live="polite"></p>
+      <div id="muse-fields">
+        <p class="muted small">Meta Model API에서 받은 API 키를 넣어 주세요. <a href="https://dev.meta.ai" target="_blank" rel="noopener">키 받기 (dev.meta.ai)</a></p>
+        <label for="muse-key">API 키</label>
+        <input type="password" id="muse-key" autocomplete="off" spellcheck="false" placeholder="LLM|…">
+        <button class="btn btn-outline" type="button" id="muse-test">키 테스트</button>
+        <p class="small" id="muse-test-result" role="status" aria-live="polite"></p>
         <ul class="notes small muted">
-          <li>키는 이 브라우저에만 저장돼요. 그림 요청은 이 기기에서 Google로 바로 전송돼요.</li>
+          <li>키는 이 브라우저에만 저장돼요. 그림 요청은 이 기기에서 Meta(api.meta.ai)로 바로 전송돼요.</li>
           <li>공용 컴퓨터에서는 쓴 뒤에 “키 지우기”를 눌러 주세요.</li>
-          <li>이미지 모델은 무료 요금제에서 한도가 0일 수 있어요. 그럴 땐 Google AI Studio에서 결제를 켜거나 아래 고급에서 다른 모델을 써 보세요.</li>
+          <li>크레딧이 없거나 결제가 꺼져 있으면 그림이 만들어지지 않을 수 있어요. dev.meta.ai 에서 사용량을 확인하거나 무료 서비스를 써 보세요.</li>
         </ul>
         <details>
           <summary class="small">고급: 모델 이름</summary>
-          <input type="text" id="gemini-model" list="gemini-model-list" autocomplete="off" spellcheck="false">
-          <datalist id="gemini-model-list">
-            <option value="gemini-nano-banana-2.1"></option>
-            <option value="gemini-3.1-flash-lite-image"></option>
-            <option value="gemini-3.1-flash-image"></option>
-            <option value="gemini-2.5-flash-image"></option>
+          <input type="text" id="muse-model" list="muse-model-list" autocomplete="off" spellcheck="false">
+          <datalist id="muse-model-list">
+            <option value="muse-image-1.0"></option>
           </datalist>
-          <p class="muted small">입력칸을 눌러 후보를 고르거나 직접 적을 수 있어요. 모델마다 무료 사용 가능 여부가 달라요.</p>
+          <p class="muted small">입력칸을 눌러 후보를 고르거나 직접 적을 수 있어요. 기본값은 muse-image-1.0 이에요.</p>
         </details>
       </div>
+      <fieldset class="provider" id="tts-fields">
+        <legend class="small">읽어주기 (음성 낭독)</legend>
+        <label for="tts-voice">목소리</label>
+        <select id="tts-voice"></select>
+        <label for="tts-rate">속도</label>
+        <select id="tts-rate">
+          <option value="0.7">아주 느리게</option>
+          <option value="0.8">느리게</option>
+          <option value="0.9">보통</option>
+          <option value="1.05">조금 빠르게</option>
+          <option value="1.25">빠르게</option>
+        </select>
+        <button class="btn btn-outline" type="button" id="tts-test">미리 듣기</button>
+        <p class="muted small" id="tts-note"></p>
+      </fieldset>
       <p class="muted small" id="app-version"></p>
       <!-- Enter 키를 눌렀을 때 "저장"이 실행되도록 저장 버튼을 맨 앞에 두고, 화면에서만 오른쪽에 보이게 합니다. -->
       <div class="dialog-actions rev">
@@ -78,7 +90,7 @@
       <p id="illust-title">이 책에 그림을 만들까요?</p>
       <p class="muted small">쪽마다 장면에 맞는 그림을 만들어요. 몇 분 걸릴 수 있어요.</p>
       <label class="check" id="illust-photo-label"><input type="checkbox" id="illust-usephoto"> 아기 사진을 참고해서 그리기</label>
-      <p class="muted small" id="illust-photo-note">참고하면 아기 사진이 Google로 전송돼요. 무료 요금제에서는 입력 내용이 서비스 개선에 쓰일 수 있으니 Google 약관을 확인해 주세요.</p>
+      <p class="muted small" id="illust-photo-note">참고하면 아기 사진이 Meta(api.meta.ai)로 전송돼요. 데이터 사용 방식은 Meta 약관을 확인해 주세요.</p>
       <div class="dialog-actions">
         <button class="btn btn-text" value="cancel">취소</button>
         <button class="btn btn-primary" value="start">그림 만들기</button>
@@ -89,9 +101,10 @@
   <!-- 잠깐 떴다 사라지는 안내 문구 -->
   <div id="toast" role="status"></div>
 
-  <script src="js/stories.js?v7"></script>
-  <script src="js/db.js?v7"></script>
-  <script src="js/gemini.js?v7"></script>
-  <script src="js/app.js?v7"></script>
+  <script src="js/stories.js?v9"></script>
+  <script src="js/db.js?v9"></script>
+  <script src="js/illust.js?v9"></script>
+  <script src="js/tts.js?v9"></script>
+  <script src="js/app.js?v9"></script>
 </body>
 </html>
