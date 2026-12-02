@@ -1,5 +1,5 @@
 /*
- * illust.js — Meta Muse Image 모델(또는 무료 Pollinations)로 동화 삽화 만들기
+ * illust.js — 동화 삽화 만들기 (Cloudflare 무료 중계 · Meta Muse Image · 무료 Pollinations)
  *
  * 이 사이트에는 서버가 없어서, 사용자가 직접 넣은 API 키를 브라우저(localStorage)에만
  * 저장하고, 브라우저가 Meta Model API(api.meta.ai)로 바로 요청을 보냅니다.
@@ -39,22 +39,50 @@ function setMuseModel(model) {
   } catch { /* 무시 */ }
 }
 
+/* ---------- Cloudflare 중계(Worker) 주소와 접속 암호 ---------- */
+// worker/worker.js 를 내 Cloudflare 계정에 올리면 나오는 주소예요. (키가 아니라서 노출돼도 괜찮지만, 접속 암호를 걸어 두면 더 안전해요.)
+const CF_URL_STORAGE = 'baby-storybook.cfUrl';
+const CF_TOKEN_STORAGE = 'baby-storybook.cfToken';
+
+function getCfUrl() {
+  try { return localStorage.getItem(CF_URL_STORAGE) || ''; } catch { return ''; }
+}
+function setCfUrl(url) {
+  try {
+    if (url) localStorage.setItem(CF_URL_STORAGE, url.replace(/\/+$/, ''));
+    else localStorage.removeItem(CF_URL_STORAGE);
+  } catch { /* 무시 */ }
+}
+function getCfToken() {
+  try { return localStorage.getItem(CF_TOKEN_STORAGE) || ''; } catch { return ''; }
+}
+function setCfToken(token) {
+  try {
+    if (token) localStorage.setItem(CF_TOKEN_STORAGE, token);
+    else localStorage.removeItem(CF_TOKEN_STORAGE);
+  } catch { /* 무시 */ }
+}
+
 /* ---------- 그림 서비스 선택 ---------- */
-// 'muse' = Meta Muse Image(API 키 필요) / 'free' = Pollinations(키 필요 없음, 무료)
+// 'cf' = Cloudflare 무료 중계(아기 사진 참고 가능) / 'muse' = Meta Muse Image(API 키 필요, 유료)
+// 'free' = Pollinations(키 필요 없음, 무료, 사진 참고 불가)
 const PROVIDER_STORAGE = 'baby-storybook.provider';
 
 function getImageProvider() {
   let saved = '';
   try { saved = localStorage.getItem(PROVIDER_STORAGE) || ''; } catch { /* 무시 */ }
-  if (saved === 'muse' || saved === 'free') return saved;
-  return getMuseKey() ? 'muse' : 'free'; // 고른 적이 없으면: 키가 있으면 Muse, 없으면 무료
+  if (saved === 'cf' || saved === 'muse' || saved === 'free') return saved;
+  if (getCfUrl()) return 'cf';          // 고른 적이 없으면: 중계 주소가 있으면 Cloudflare,
+  return getMuseKey() ? 'muse' : 'free'; // 키가 있으면 Muse, 아무것도 없으면 무료
 }
 function setImageProvider(provider) {
   try { localStorage.setItem(PROVIDER_STORAGE, provider); } catch { /* 무시 */ }
 }
 // 지금 설정으로 그림을 만들 준비가 됐는지
 function isIllustrationReady() {
-  return getImageProvider() === 'free' || !!getMuseKey();
+  const provider = getImageProvider();
+  if (provider === 'free') return true;
+  return provider === 'cf' ? !!getCfUrl() : !!getMuseKey();
 }
 
 /* ---------- 이미지 도우미 ---------- */
@@ -106,15 +134,16 @@ function friendlyError(err) {
   return err.detail ? `${base} (서비스 응답: ${err.detail})` : base;
 }
 function friendlyBase(err) {
+  const cf = getImageProvider() === 'cf';
   if (err.kind === 'quota' && err.permanent) {
     return '크레딧이 부족하거나 결제 설정이 필요한 것 같아요. dev.meta.ai 에서 사용량과 결제 상태를 확인해 주세요.';
   }
   switch (err.kind) {
-    case 'auth': return 'API 키를 확인해 주세요. 키가 틀렸거나 사용할 수 없는 상태예요.';
-    case 'quota': return '요청이 너무 많아요. 잠시 뒤에 이어서 만들어 보세요.';
+    case 'auth': return cf ? '접속 암호나 허용 사이트(ALLOWED_ORIGIN) 설정을 확인해 주세요.' : 'API 키를 확인해 주세요. 키가 틀렸거나 사용할 수 없는 상태예요.';
+    case 'quota': return cf ? '오늘 무료 사용량을 다 썼거나 서버가 혼잡해요. 잠시 뒤나 내일(한국 시간 오전 9시 이후) 이어서 만들어 보세요.' : '요청이 너무 많아요. 잠시 뒤에 이어서 만들어 보세요.';
     case 'server': return '그림 서버가 바빠요. 잠시 뒤에 다시 시도해 주세요.';
     case 'blocked': return '이 장면은 그림이 만들어지지 않았어요. 다시 그리기를 눌러 보세요.';
-    case 'network': return '서비스에 연결하지 못했어요. 인터넷 연결이나 광고 차단 확장 프로그램, 브라우저 보안(CORS) 설정을 확인해 주세요.';
+    case 'network': return cf ? 'Worker에 연결하지 못했어요. 주소가 맞는지, ALLOWED_ORIGIN 이 이 사이트 주소와 같은지 확인해 주세요.' : '서비스에 연결하지 못했어요. 인터넷 연결이나 광고 차단 확장 프로그램, 브라우저 보안(CORS) 설정을 확인해 주세요.';
     default: return '그림을 만들지 못했어요. 다시 시도해 주세요.';
   }
 }
@@ -179,7 +208,7 @@ function errorFromResponse(status, bodyText) {
   try { const j = JSON.parse(text); detail = (j.error && (j.error.message || j.error)) || j.message || ''; } catch { detail = text; }
   if (typeof detail !== 'string') detail = JSON.stringify(detail);
   detail = `${status} ${detail}`.replace(/\s+/g, ' ').trim().slice(0, 220);
-  if (status === 401 || status === 403) return new MuseError('auth', 'API 키 오류', detail);
+  if (status === 401 || status === 403) return new MuseError('auth', '인증 오류', detail);
   if (status === 402 || status === 429) {
     const err = new MuseError('quota', '요청 한도 초과', detail);
     // 크레딧·결제 문제는 잠깐 기다려도 해결되지 않아요.
@@ -237,7 +266,66 @@ async function museRequest(path, init, signal) {
 // 그림 한 장을 만듭니다. refs: 참고 이미지(Blob) 목록. → JPEG Blob
 // 한도(429)나 서버 오류는 잠깐 쉬었다가 최대 2번 다시 시도해요.
 async function generateIllustration(options) {
-  return getImageProvider() === 'free' ? generateFreeIllustration(options) : generateMuseIllustration(options);
+  const provider = getImageProvider();
+  if (provider === 'free') return generateFreeIllustration(options);
+  return provider === 'cf' ? generateCfIllustration(options) : generateMuseIllustration(options);
+}
+
+// Cloudflare 중계(Worker): 참고 이미지는 512px 로 줄여 input_image_0~3 으로 보내요. (모델 규칙: 최대 4장)
+async function generateCfIllustration({ prompt, refs = [], signal }) {
+  const base = getCfUrl();
+  if (!base) throw new MuseError('auth', 'Worker 주소 없음');
+  const small = await Promise.all(refs.slice(0, 4).map((blob) => shrinkPhoto(blob, 512)));
+
+  let lastError;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const form = new FormData();
+      form.append('prompt', prompt);
+      form.append('width', '1024');
+      form.append('height', '1024');
+      small.forEach((blob, i) => form.append(`input_image_${i}`, blob, `ref${i}.jpg`));
+      const token = getCfToken();
+      let response;
+      try {
+        response = await fetch(base, { method: 'POST', body: form, headers: token ? { 'X-Token': token } : {}, signal });
+      } catch (err) {
+        if (err.name === 'AbortError') throw err;
+        throw new MuseError('network', '네트워크 오류');
+      }
+      if (!response.ok) throw errorFromResponse(response.status, await response.text());
+      let blob;
+      if ((response.headers.get('content-type') || '').includes('json')) {
+        const json = await response.json();
+        if (typeof json.image !== 'string' || json.image.length < 100) throw new MuseError('blocked', '그림 없음', `응답 구조 ${describeShape(json)}`);
+        blob = base64ToBlob(json.image, 'image/png');
+      } else {
+        blob = await response.blob();
+      }
+      return await shrinkPhoto(blob, 1024);
+    } catch (err) {
+      lastError = err;
+      const retryable = (err.kind === 'quota' && !err.permanent) || err.kind === 'server';
+      if (!retryable || attempt === 2) break;
+      await sleep(attempt === 0 ? 15000 : 30000, signal);
+    }
+  }
+  throw lastError;
+}
+
+// 설정 화면의 "연결 테스트": Worker 에 GET 을 보내 주소·허용 사이트·접속 암호가 맞는지 봅니다. (그림은 만들지 않아서 무료예요.)
+async function testCfWorker(url, token) {
+  if (!/^https:\/\/.+/.test(url)) return { ok: false, message: '주소는 https:// 로 시작해야 해요.' };
+  let response;
+  try {
+    response = await fetch(url.replace(/\/+$/, ''), { headers: token ? { 'X-Token': token } : {} });
+  } catch {
+    return { ok: false, message: 'Worker에 연결하지 못했어요. 주소가 맞는지, ALLOWED_ORIGIN 이 이 사이트 주소와 같은지 확인해 주세요.' };
+  }
+  if (response.status === 401) return { ok: false, message: '접속 암호가 맞지 않아요.' };
+  if (response.status === 403) return { ok: false, message: '이 사이트는 허용되지 않았어요. Worker 의 ALLOWED_ORIGIN 을 확인해 주세요.' };
+  if (!response.ok) return { ok: false, message: `Worker가 ${response.status} 오류를 돌려줬어요.` };
+  return { ok: true, message: 'Worker에 연결됐어요.' };
 }
 
 async function generateMuseIllustration({ prompt, refs = [], signal }) {
@@ -263,7 +351,7 @@ async function generateMuseIllustration({ prompt, refs = [], signal }) {
         form.append('prompt', prompt);
         form.append('n', '1');
         form.append('size', '1024x1024');
-        refs.forEach((blob, i) => form.append(`image[${i}]`, blob, `ref${i + 1}.jpg`));
+        refs.forEach((blob, i) => form.append(`image[${i}]`, blob, `ref${i + 1}.jpg`)); // 서버 규칙: image[0], image[1] … 0부터 차례로
         json = await museRequest('/images/edits', { method: 'POST', body: form }, signal);
       }
       const blob = await imageFromResponse(json, signal);

@@ -7,8 +7,8 @@
  *   #/book/3    → 3번 책 읽기
  */
 
-// 화면 설정창 아래에 표시돼요. 예전 파일이 캐시에 남아 있는지 확인할 때 쓰세요. (index.html 의 ?v10 와 맞춰요)
-const APP_VERSION = 'v10';
+// 화면 설정창 아래에 표시돼요. 예전 파일이 캐시에 남아 있는지 확인할 때 쓰세요. (index.html 의 ?v11 와 맞춰요)
+const APP_VERSION = 'v11';
 
 const app = document.getElementById('app');
 const REDUCED_MOTION = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -90,6 +90,11 @@ function openSettings(onDone) {
   const keyInput = document.getElementById('muse-key');
   const modelInput = document.getElementById('muse-model');
   const museFields = document.getElementById('muse-fields');
+  const cfFields = document.getElementById('cf-fields');
+  const cfUrl = document.getElementById('cf-url');
+  const cfToken = document.getElementById('cf-token');
+  const cfTest = document.getElementById('cf-test');
+  const cfResult = document.getElementById('cf-test-result');
   const radios = [...dialog.querySelectorAll('input[name=provider]')];
   const testBtn = document.getElementById('muse-test');
   const testResult = document.getElementById('muse-test-result');
@@ -121,6 +126,9 @@ function openSettings(onDone) {
   }
 
   keyInput.value = getMuseKey();
+  cfUrl.value = getCfUrl();
+  cfToken.value = getCfToken();
+  cfResult.textContent = '';
   modelInput.value = getMuseModel();
   testResult.textContent = '';
   document.getElementById('app-version').textContent = `앱 버전 ${APP_VERSION}`;
@@ -129,6 +137,7 @@ function openSettings(onDone) {
   const showProvider = () => {
     const chosen = radios.find((r) => r.checked)?.value;
     museFields.hidden = chosen !== 'muse';
+    cfFields.hidden = chosen !== 'cf';
   };
   radios.forEach((r) => { r.checked = r.value === getImageProvider(); r.onchange = showProvider; });
   showProvider();
@@ -146,9 +155,21 @@ function openSettings(onDone) {
     testBtn.disabled = false;
   };
 
+  cfTest.onclick = async () => {
+    cfTest.disabled = true;
+    cfResult.textContent = '확인하는 중…';
+    const result = await testCfWorker(cfUrl.value.trim(), cfToken.value.trim());
+    cfResult.textContent = (result.ok ? '✅ ' : '❌ ') + result.message + (result.ok && cfUrl.value.trim().replace(/\/+$/, '') !== getCfUrl() ? ' 아래 “저장”을 눌러야 적용돼요!' : '');
+    cfTest.disabled = false;
+  };
+
   dialog.addEventListener('close', () => {
     if (dialog.returnValue === 'save') {
       const chosen = radios.find((r) => r.checked)?.value || 'free';
+      const url = cfUrl.value.trim();
+      if (url && !/^https:\/\/.+/.test(url)) toast('Worker 주소는 https:// 로 시작해야 해요. 주소는 저장하지 않았어요.', 5000);
+      else setCfUrl(url);
+      setCfToken(cfToken.value.trim());
       setImageProvider(chosen);
       setMuseKey(keyInput.value.trim());
       setMuseModel(modelInput.value.trim());
@@ -156,10 +177,13 @@ function openSettings(onDone) {
       toast('저장했어요.');
     } else if (dialog.returnValue === 'clear') {
       setMuseKey('');
-      toast('API 키를 지웠어요.');
+      setCfToken('');
+      toast('API 키와 접속 암호를 지웠어요.');
     }
     if (ttsSupported) { stopSpeaking(); speechSynthesis.removeEventListener('voiceschanged', fillVoices); }
     keyInput.value = ''; // 키가 화면에 남아 있지 않게 비웁니다.
+    cfToken.value = '';
+    cfResult.textContent = '';
     testResult.textContent = '';
     if (onDone) onDone();
   }, { once: true });
@@ -172,7 +196,7 @@ function askIllustOptions(hasPhoto) {
   const dialog = document.getElementById('illust-dialog');
   const check = document.getElementById('illust-usephoto');
   check.checked = false;
-  const canUsePhoto = hasPhoto && getImageProvider() === 'muse'; // 무료 서비스는 사진을 참고하지 못해요.
+  const canUsePhoto = hasPhoto && getImageProvider() !== 'free'; // 무료 서비스는 사진을 참고하지 못해요.
   document.getElementById('illust-photo-label').hidden = !canUsePhoto;
   document.getElementById('illust-photo-note').hidden = !canUsePhoto;
   return new Promise((resolve) => {
@@ -295,8 +319,10 @@ function renderCreate() {
     const free = getImageProvider() === 'free';
     aiCheck.disabled = !ready;
     if (!ready) aiCheck.checked = false;
+    const provider = getImageProvider();
     keyLine.textContent = free ? '무료 서비스(Pollinations)로 그려요. 한 장에 15~30초쯤 걸려요.'
-      : ready ? 'Meta Muse API 키가 저장돼 있어요.' : '그림을 만들려면 Meta Muse API 키를 넣거나 무료 서비스를 골라 주세요.';
+      : provider === 'cf' ? (ready ? 'Cloudflare 무료 중계로 그려요. 하루 사용량 한도가 있어요.' : '그림을 만들려면 ⚙ 설정에 Worker 주소를 넣거나 다른 서비스를 골라 주세요.')
+      : ready ? 'Meta Muse API 키가 저장돼 있어요.' : '그림을 만들려면 Meta Muse API 키를 넣거나 다른 서비스를 골라 주세요.';
     keyBtn.textContent = '그림 설정';
     aiPhotoLabel.hidden = aiNote.hidden = !(aiCheck.checked && photoBlob && !free);
   }
@@ -350,7 +376,7 @@ function renderCreate() {
         createdAt: Date.now(), photo: photoBlob, pages: story.pages,
         images: new Array(story.pages.length + 1).fill(null), // 삽화 칸 (0 = 표지)
       };
-      if (useAi) newBook.illust = { usePhoto: aiPhoto.checked && !!photoBlob && getImageProvider() === 'muse' };
+      if (useAi) newBook.illust = { usePhoto: aiPhoto.checked && !!photoBlob && getImageProvider() !== 'free' };
       const id = await addBook(newBook);
       if (useAi) pendingIllustStart = id; // 읽기 화면이 열리면 그림 만들기를 바로 시작해요.
       location.hash = `#/book/${id}`;
@@ -477,7 +503,7 @@ async function renderReader(id) {
     running = controller;
     cleanupFns.push(() => controller.abort()); // 화면을 떠나면 멈춥니다. (만든 그림은 이미 저장돼 있어요.)
     const provider = getImageProvider();
-    const usePhoto = provider === 'muse' && !!(illust && illust.usePhoto && book.photo);
+    const usePhoto = provider !== 'free' && !!(illust && illust.usePhoto && book.photo);
     let made = 0;
     let failed = 0;
     let reason = '';
@@ -489,8 +515,8 @@ async function renderReader(id) {
       frames[i].classList.add('busy');
       try {
         const refs = usePhoto ? [book.photo] : [];
-        // 표지 그림(파일)이 있으면 다른 쪽의 참고 그림으로 씁니다. (Muse 만, 주소로만 저장된 그림은 제외)
-        const coverRef = provider === 'muse' && i !== 0 && images[0] && typeof images[0] !== 'string' ? images[0] : null;
+        // 표지 그림(파일)이 있으면 다른 쪽의 참고 그림으로 씁니다. (무료 Pollinations 제외, 주소로만 저장된 그림은 제외)
+        const coverRef = provider !== 'free' && i !== 0 && images[0] && typeof images[0] !== 'string' ? images[0] : null;
         if (coverRef) refs.push(coverRef);
         const prompt = provider === 'free' ? freePrompt(book, i)
           : i === 0 ? coverPrompt(book, usePhoto) : pagePrompt(book, i - 1, usePhoto, !!coverRef);
