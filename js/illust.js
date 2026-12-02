@@ -152,17 +152,17 @@ function friendlyBase(err) {
 
 const ART_STYLE =
   "Soft pastel watercolor children's picture-book illustration, gentle rounded shapes, warm and cozy colors, " +
-  'square composition. Absolutely no text, letters, captions, speech bubbles or watermarks in the image.';
+  'square composition, consistent character design across the book. ' +
+  'Absolutely no text, letters, captions, speech bubbles, sound effects or watermarks in the image.';
 
-// 아기 주인공을 어떻게 그릴지 설명하는 문장
-function characterLine(book, usePhoto, hasCoverRef) {
+// 아기 주인공을 어떻게 그릴지 설명하는 문장 (외형은 scenes.js 의 BABY_LOOK 에서 가져와요)
+function characterLine(sex, usePhoto, hasCoverRef) {
   const lines = [];
   if (usePhoto) {
     lines.push('Reference image 1 is a photo of the baby protagonist. Draw the baby as a cute illustrated character ' +
       'that resembles this baby (hair, face shape, skin tone), NOT photorealistic.');
-  } else {
-    lines.push('The protagonist is a cute illustrated baby, fully clothed, with a friendly round face.');
   }
+  lines.push(babyLook(sex || DEFAULT_BABY_SEX), CHARACTER_LOOK, ANATOMY, POSE);
   if (hasCoverRef) {
     const n = usePhoto ? 2 : 1;
     lines.push(`Reference image ${n} is the book's cover illustration. Keep the baby's look, outfit and the art style consistent with it.`);
@@ -170,26 +170,26 @@ function characterLine(book, usePhoto, hasCoverRef) {
   return lines.join(' ');
 }
 
-// 표지 그림 주문서
+// 표지 그림 주문서 (제목은 그림에 넣지 않아요)
 function coverPrompt(book, usePhoto) {
   const theme = getTheme(book.themeId);
+  const cover = SCENES[book.themeId]?.cover || SCENES.bedtime.cover;
   return [
     ART_STYLE,
-    `Book cover illustration for a children's story called "${book.title}" (do not draw the title).`,
-    `Theme: ${theme.label}. Show the baby protagonist happy and centered, with a few cheerful motifs of the story.`,
-    characterLine(book, usePhoto, false),
+    `Book cover illustration: ${cover}`,
+    `Theme: ${theme.label}. Centered composition, cheerful and warm.`,
+    characterLine(book.babySex, usePhoto, false),
   ].join('\n');
 }
 
-// 본문 한 쪽의 그림 주문서 (pageIndex: 0 = 본문 첫 쪽)
+// 본문 한 쪽의 그림 주문서 (pageIndex: 0 = 본문 첫 쪽). 한국어 본문은 보내지 않아요.
 function pagePrompt(book, pageIndex, usePhoto, hasCoverRef) {
-  const page = book.pages[pageIndex];
+  const visual = getSceneVisual(book.themeId, pageIndex);
   return [
     ART_STYLE,
-    `Illustrate this moment from a Korean children's picture book. Scene: ${page.scene}`,
-    `Story text (Korean): ${page.text}`,
-    'Show the characters and objects mentioned in the text. Keep it wholesome and age-appropriate for babies.',
-    characterLine(book, usePhoto, hasCoverRef),
+    `Illustrate this moment: ${visual}`,
+    'Show only what is described above. Wholesome, gentle and age-appropriate for babies.',
+    characterLine(book.babySex, usePhoto, hasCoverRef),
   ].join('\n');
 }
 
@@ -384,16 +384,15 @@ const FREE_BASE = 'https://image.pollinations.ai/prompt/';
 const FREE_GAP_MS = 16000; // 요청과 요청 사이 간격
 let lastFreeCallAt = 0;
 
-// 무료 서비스용 짧은 그림 주문서 (주소에 들어가니까 짧게 줄여요)
+// 무료 서비스용 짧은 그림 주문서 (주소에 들어가니까 짧게 줄여요). 한국어 글은 보내지 않아요.
 function freePrompt(book, index) {
-  const hideName = (text) => text.split(book.babyName).join('아기'); // 이름은 외부로 보내지 않아요.
   const style = "soft pastel watercolor children's picture book illustration, cute baby character, " +
     'gentle rounded shapes, warm cozy colors, no text, no letters, no watermark';
   if (index === 0) {
-    return `${style}, book cover, ${getTheme(book.themeId).label} theme, a happy baby with cheerful motifs`;
+    const cover = SCENES[book.themeId]?.cover || SCENES.bedtime.cover;
+    return `${style}, book cover, ${cover}`.slice(0, 700);
   }
-  const page = book.pages[index - 1];
-  return `${style}, ${hideName(page.scene)}. ${hideName(page.text)}`.slice(0, 700);
+  return `${style}, ${getSceneVisual(book.themeId, index - 1)}`.slice(0, 700);
 }
 
 // 주소로 그림을 한 번 불러와 봅니다. (fetch 가 막힐 때 <img> 로 확인하는 용도)

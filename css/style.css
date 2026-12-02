@@ -213,3 +213,6 @@ dialog p { margin: 0 0 6px; }
 @media (max-width: 420px) {
   .photo-pick { flex-direction: column; align-items: flex-start; }
 }
+
+/* 아기 성별 선택 */
+.sex-pick { display: flex; gap: 16px; flex-wrap: wrap; }

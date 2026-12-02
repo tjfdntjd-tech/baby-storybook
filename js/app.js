@@ -266,6 +266,7 @@ async function renderLibrary() {
 function renderCreate() {
   let photoBlob = null;      // 줄여 놓은 사진 (없으면 null)
   let selectedTheme = THEMES[0].id;
+  let selectedSex = 'boy';   // 아기 성별 ('boy' | 'girl')
 
   const nameInput = el('input', { type: 'text', id: 'baby-name', placeholder: '예) 지우', maxlength: '20', autocomplete: 'off', required: true });
   const todayStr = new Date().toISOString().slice(0, 10);
@@ -344,6 +345,15 @@ function renderCreate() {
     el('div', { class: 'field' }, el('label', { for: 'baby-name' }, '아기 이름'), nameInput),
     el('div', { class: 'field' }, el('label', { for: 'birthday' }, '생일'), birthdayInput),
     el('div', { class: 'field' },
+      el('span', { class: 'label' }, '아기 성별'),
+      el('div', { class: 'sex-pick', role: 'radiogroup' },
+        ...[['boy', '남아'], ['girl', '여아']].map(([value, label], i) =>
+          el('label', { class: 'check' },
+            el('input', { type: 'radio', name: 'baby-sex', value, checked: i === 0,
+              onchange: () => { selectedSex = value; } }),
+            ` ${label}`))),
+    ),
+    el('div', { class: 'field' },
       el('span', { class: 'label' }, '아기 사진 (선택)'),
       el('div', { class: 'photo-pick' }, preview,
         el('div', { class: 'photo-side' }, fileInput, pickBtn, removeBtn,
@@ -372,7 +382,7 @@ function renderCreate() {
       const story = buildStory(name, ageText, selectedTheme);
       const useAi = aiCheck.checked && isIllustrationReady();
       const newBook = {
-        title: story.title, babyName: name, themeId: selectedTheme, ageText,
+        title: story.title, babyName: name, babySex: selectedSex, themeId: selectedTheme, ageText,
         createdAt: Date.now(), photo: photoBlob, pages: story.pages,
         images: new Array(story.pages.length + 1).fill(null), // 삽화 칸 (0 = 표지)
       };
